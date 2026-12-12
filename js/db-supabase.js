@@ -76,8 +76,8 @@ export async function createSupabaseDB(cfg) {
     // ---- remitos
     async listRemitos({ desde, hasta } = {}) {
       let q = sb.from('remitos').select('*, remito_items(count)').order('numero', { ascending: false }).limit(500);
-      if (desde) q = q.gte('creado_at', ini(desde));
-      if (hasta) q = q.lte('creado_at', fin(hasta));
+      if (desde) q = q.gte('fecha', desde);
+      if (hasta) q = q.lte('fecha', hasta);
       return ok(await q).map((r) => ({ ...r, n_items: r.remito_items?.[0]?.count ?? 0 }));
     },
     async getRemito(id) {
@@ -91,6 +91,12 @@ export async function createSupabaseDB(cfg) {
         p_despachar: !!despachar,
       }));
     },
+    async editarRemito(id, { items, ...rest }) {
+      ok(await sb.rpc('editar_remito', {
+        p_id: id,
+        p: { ...rest, items: items.map((i) => ({ id: i.id || null, product_id: i.product_id || null, descripcion: i.descripcion || null, unidad: i.unidad || null, cantidad: Number(i.cantidad), cortesia: !!i.cortesia, especial: !!i.especial })) },
+      }));
+    },
     async despacharRemito(id) { ok(await sb.rpc('despachar_remito', { p_id: id })); },
     async recibirRemito(id, items, obs, bultos) {
       return ok(await sb.rpc('recibir_remito', { p_id: id, p_items: items.map((i) => ({ id: i.id, cantidad_recibida: i.cantidad_recibida === '' ? null : Number(i.cantidad_recibida), obs: i.obs || '' })), p_obs: obs || '', p_bultos: bultos || null }));
@@ -102,7 +108,7 @@ export async function createSupabaseDB(cfg) {
     // Renglones con diferencia (enviado ≠ recibido) de remitos recibidos en el período
     async listDiferencias(desde, hasta) {
       const rows = await all(() => sb.from('remito_items')
-        .select('*, remitos!inner(id, numero, nro_area, area_id, origen_id, destino_id, estado, recibido_at, dif_resuelta_at, dif_tipo, dif_resolucion, facturado_at)')
+        .select('*, remitos!inner(id, numero, nro_area, area_id, origen_id, destino_id, estado, fecha, recibido_at, dif_resuelta_at, dif_tipo, dif_resolucion, facturado_at)')
         .eq('remitos.estado', 'con_diferencias')
         .gte('remitos.recibido_at', ini(desde)).lte('remitos.recibido_at', fin(hasta)).order('id'));
       return rows.filter((i) => i.cantidad_recibida != null && Number(i.cantidad_recibida) !== Number(i.cantidad_enviada))
@@ -113,8 +119,8 @@ export async function createSupabaseDB(cfg) {
     // ---- contraste
     async listItemsDespachados(desde, hasta) {
       const rows = await all(() => sb.from('remito_items')
-        .select('*, remitos!inner(destino_id, origen_id, area_id, estado, despachado_at, nro_area, numero, facturado_at, nro_factura, dif_tipo, dif_resuelta_at)')
-        .gte('remitos.despachado_at', ini(desde)).lte('remitos.despachado_at', fin(hasta))
+        .select('*, remitos!inner(destino_id, origen_id, area_id, estado, fecha, despachado_at, nro_area, numero, facturado_at, nro_factura, dif_tipo, dif_resuelta_at)')
+        .not('remitos.despachado_at', 'is', null).gte('remitos.fecha', desde).lte('remitos.fecha', hasta)
         .neq('remitos.estado', 'anulado').order('id'));
       return rows.map(({ remitos: r, ...i }) => ({ ...i, destino_id: r.destino_id, origen_id: r.origen_id, area_id: r.area_id, estado: r.estado, remito: { id: i.remito_id, ...r } }));
     },

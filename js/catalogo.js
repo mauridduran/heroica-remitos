@@ -149,42 +149,42 @@ export const PRODUCTOS = [
  {
   "codigo": "PAN018",
   "nombre": "Harina de fuerza",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAN"
  },
  {
   "codigo": "PAN019",
   "nombre": "Levadura",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAN"
  },
  {
   "codigo": "PAN020",
   "nombre": "Almidón de maíz",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAN"
  },
  {
   "codigo": "COC001",
   "nombre": "Carne braseada",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC002",
   "nombre": "Carne braseada con BBQ",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC003",
   "nombre": "Granola",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
@@ -212,56 +212,56 @@ export const PRODUCTOS = [
  {
   "codigo": "COC007",
   "nombre": "Suprema 150",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC008",
   "nombre": "Suprema 200",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC009",
   "nombre": "Milanesa de ojo de bife",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC010",
   "nombre": "Pollo desmenuzado",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC011",
   "nombre": "Pollo Heroica / crispy",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC012",
   "nombre": "Aderezo César",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC013",
   "nombre": "Aderezo Heroica",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC014",
   "nombre": "Aderezo Green",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
@@ -282,14 +282,14 @@ export const PRODUCTOS = [
  {
   "codigo": "COC017",
   "nombre": "Mezcla de huevo",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
  {
   "codigo": "COC018",
   "nombre": "Yogurt",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "COC"
  },
@@ -450,14 +450,14 @@ export const PRODUCTOS = [
  {
   "codigo": "LAM019",
   "nombre": "Masa de croissant",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM020",
   "nombre": "Masa de croissant cacao",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
@@ -527,77 +527,77 @@ export const PRODUCTOS = [
  {
   "codigo": "LAM030",
   "nombre": "Pastelera de flan",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM031",
   "nombre": "Pastelera de yema",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM032",
   "nombre": "Pastelera de horno",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM033",
   "nombre": "Pistacho picado",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM034",
   "nombre": "Pasta de pistacho",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM035",
   "nombre": "Frangipane",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM036",
   "nombre": "Ganache de chocolate blanco",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM037",
   "nombre": "Ganache Kinder",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "LAM"
  },
  {
   "codigo": "LAM038",
   "nombre": "Harina de fuerza",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM039",
   "nombre": "Azúcar",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM040",
   "nombre": "Sal",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
@@ -611,42 +611,42 @@ export const PRODUCTOS = [
  {
   "codigo": "LAM042",
   "nombre": "Vaina de vainilla",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM043",
   "nombre": "Almidón de maíz",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM044",
   "nombre": "Yema líquida",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM045",
   "nombre": "Manteca",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM046",
   "nombre": "Gel de brillo",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
  {
   "codigo": "LAM047",
   "nombre": "Nutella",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "LAM"
  },
@@ -695,7 +695,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS007",
   "nombre": "Mermelada de frutos rojos",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -730,7 +730,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS012",
   "nombre": "Ganache de limón",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -814,7 +814,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS024",
   "nombre": "Salsa toffee",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -842,7 +842,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS028",
   "nombre": "Mousse de mascarpone",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -863,14 +863,14 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS031",
   "nombre": "Ganache de nutella",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
  {
   "codigo": "PAS032",
   "nombre": "Praliné de avellanas",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -891,7 +891,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS035",
   "nombre": "Praliné de frutos secos",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -905,7 +905,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS037",
   "nombre": "Ganache de vainilla",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -919,7 +919,7 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS039",
   "nombre": "Curd de limón",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -933,21 +933,21 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS041",
   "nombre": "Mermelada de maracuyá",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
  {
   "codigo": "PAS042",
   "nombre": "Mousse de lima",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
  {
   "codigo": "PAS043",
   "nombre": "Curd de mango y maracuyá",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -961,21 +961,21 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS045",
   "nombre": "Mermelada de frambuesas",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
  {
   "codigo": "PAS046",
   "nombre": "Pastelera",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
  {
   "codigo": "PAS047",
   "nombre": "Ganache de pistacho",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -989,14 +989,14 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS049",
   "nombre": "Crema matilda",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
  {
   "codigo": "PAS050",
   "nombre": "Bizcocho marquise",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "intermedio",
   "area": "PAS"
  },
@@ -1010,28 +1010,28 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS052",
   "nombre": "Cobertura amarga",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
  },
  {
   "codigo": "PAS053",
   "nombre": "Cobertura leche",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
  },
  {
   "codigo": "PAS054",
   "nombre": "Cobertura blanco",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
  },
  {
   "codigo": "PAS055",
   "nombre": "Azúcar",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
  },
@@ -1045,14 +1045,14 @@ export const PRODUCTOS = [
  {
   "codigo": "PAS057",
   "nombre": "Gel de brillo",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
  },
  {
   "codigo": "PAS058",
   "nombre": "Manteca",
-  "unidad": "kg",
+  "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
  }

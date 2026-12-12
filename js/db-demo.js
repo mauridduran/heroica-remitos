@@ -3,7 +3,7 @@
 
 import { AREAS, PRODUCTOS } from './catalogo.js';
 
-const KEY = 'remitos_demo_v7';
+const KEY = 'remitos_demo_v8';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
 const clone = (o) => JSON.parse(JSON.stringify(o));
 // Día local (YYYY-MM-DD) de una fecha ISO
@@ -31,8 +31,10 @@ function seed() {
   const areaBy = Object.fromEntries(areas.map((a) => [a.codigo, a]));
   const products = PRODUCTOS.map((p) => {
     const terminado = p.seccion === 'terminado';
-    const costo = Math.round((terminado ? 600 + r() * 2400 : 1500 + r() * 6000) / 50) * 50;
-    return { id: uid(), codigo: p.codigo, nombre: p.nombre, unidad: p.unidad, seccion: p.seccion, categoria: areaBy[p.area].nombre,
+    const gramos = p.unidad === 'g' || p.unidad === 'kg';
+    let costo = Math.round((terminado ? 600 + r() * 2400 : 1500 + r() * 6000) / 50) * 50;
+    if (gramos) costo = costo / 1000;
+    return { id: uid(), codigo: p.codigo, nombre: p.nombre, unidad: gramos ? 'g' : p.unidad, seccion: p.seccion, categoria: areaBy[p.area].nombre,
       area_id: areaBy[p.area].id, obrador_id: null, factor_hiopos: 1, codigo_hiopos: terminado ? p.codigo : '',
       precio_costo: costo, precio_venta: terminado ? Math.round((costo * 3) / 100) * 100 : 0, precio_franquicia: terminado ? Math.round((costo * 1.8) / 50) * 50 : 0, activo: true };
   });
@@ -72,11 +74,11 @@ function seed() {
           id: uid(), numero: numero++, origen_id: obG.id, destino_id: loc.id, area_id: area.id, nro_area: nros[ac]++,
           nro_papel: '', entregado_por: CHOFERES[(d + li) % CHOFERES.length], bultos: { tappers: Math.floor(r() * 5), latas: Math.floor(r() * 4), bowls: Math.floor(r() * 3) }, bultos_recibidos: null,
           estado: 'borrador', observaciones: '', obs_recepcion: '', anulado_motivo: '',
-          creado_por: 'u-obg', creado_at: day(d, h, m), despachado_por: null, despachado_at: null, recibido_por: null, recibido_at: null,
+          creado_por: 'u-obg', creado_at: day(d, h, m), fecha: dia(day(d, h, m)), despachado_por: null, despachado_at: null, recibido_por: null, recibido_at: null,
         };
         const its = pick.map((p) => ({
           id: uid(), remito_id: rem.id, product_id: p.id, descripcion: null, unidad: null, cortesia: false, especial: false,
-          cantidad_enviada: p.unidad === 'kg' ? Math.round((1 + r() * 4) * 2) / 2 : Math.max(1, Math.round(4 + r() * 20)), cantidad_recibida: null, obs: '',
+          cantidad_enviada: p.unidad === 'g' ? Math.round((1 + r() * 4) * 2) * 500 : Math.max(1, Math.round(4 + r() * 20)), cantidad_recibida: null, obs: '',
         }));
         if (ac === 'PAN' && r() < 0.15) its.push({ id: uid(), remito_id: rem.id, product_id: null, descripcion: 'Panetone', unidad: 'u', cortesia: true, especial: false, cantidad_enviada: 2, cantidad_recibida: null, obs: '' });
         items.push(...its);
@@ -112,10 +114,10 @@ function seed() {
     }
   }
   // un borrador sin despachar
-  const b = { id: uid(), numero: numero++, origen_id: obG.id, destino_id: locales[2].id, area_id: areaBy.GEN.id, nro_area: nros.GEN++, nro_papel: '', entregado_por: '', bultos: {}, bultos_recibidos: null, estado: 'borrador', observaciones: 'Insumos extra', obs_recepcion: '', anulado_motivo: '', creado_por: 'u-obg', creado_at: day(0, 7, 40), despachado_por: null, despachado_at: null, recibido_por: null, recibido_at: null };
+  const b = { id: uid(), numero: numero++, origen_id: obG.id, destino_id: locales[2].id, area_id: areaBy.GEN.id, nro_area: nros.GEN++, nro_papel: '', entregado_por: '', bultos: {}, bultos_recibidos: null, estado: 'borrador', observaciones: 'Insumos extra', obs_recepcion: '', anulado_motivo: '', creado_por: 'u-obg', creado_at: day(0, 7, 40), fecha: dia(day(0, 7, 40)), despachado_por: null, despachado_at: null, recibido_por: null, recibido_at: null };
   remitos.push(b);
   const lechuga = products.find((p) => p.nombre === 'Lechuga');
-  items.push({ id: uid(), remito_id: b.id, product_id: lechuga.id, descripcion: null, unidad: null, cortesia: false, especial: false, cantidad_enviada: 2, cantidad_recibida: null, obs: '' });
+  items.push({ id: uid(), remito_id: b.id, product_id: lechuga.id, descripcion: null, unidad: null, cortesia: false, especial: false, cantidad_enviada: 2000, cantidad_recibida: null, obs: '' });
   items.push({ id: uid(), remito_id: b.id, product_id: null, descripcion: 'Servilletas', unidad: 'paquete', cortesia: false, especial: false, cantidad_enviada: 10, cantidad_recibida: null, obs: '' });
   ev(b, 'creado', '2 productos', 'u-obg', b.creado_at);
 
@@ -191,8 +193,8 @@ export function createDemoDB() {
     // ---- remitos
     async listRemitos({ desde, hasta } = {}) {
       return clone(data.remitos.filter((r) => canSee(r)
-        && (!desde || dia(r.creado_at) >= desde)
-        && (!hasta || dia(r.creado_at) <= hasta)).map((r) => ({
+        && (!desde || (r.fecha || dia(r.creado_at)) >= desde)
+        && (!hasta || (r.fecha || dia(r.creado_at)) <= hasta)).map((r) => ({
         ...r, n_items: data.items.filter((i) => i.remito_id === r.id).length,
       })).sort((a, b) => b.numero - a.numero));
     },
@@ -201,7 +203,7 @@ export function createDemoDB() {
       if (!r || !canSee(r)) return null;
       return clone({ ...r, items: data.items.filter((i) => i.remito_id === id), eventos: data.eventos.filter((e) => e.remito_id === id).sort((a, b) => a.created_at.localeCompare(b.created_at)) });
     },
-    async createRemito({ origen_id, destino_id, area_id, observaciones, nro_papel, entregado_por, bultos, items, despachar }) {
+    async createRemito({ origen_id, destino_id, area_id, fecha, observaciones, nro_papel, entregado_por, bultos, items, despachar }) {
       if (!['admin', 'obrador'].includes(me.rol)) fail('No tenés permiso para crear remitos');
       if (me.rol === 'obrador' && origen_id !== me.location_id) fail('Solo podés crear remitos desde tu obrador');
       if (loc(origen_id)?.tipo !== 'obrador') fail('El origen debe ser un obrador');
@@ -213,13 +215,42 @@ export function createDemoDB() {
       if (!(nro_area > 0)) fail('Cargá el N° del remito de papel (talonario)');
       const pref = data.areas.find((a) => a.id === area_id)?.prefijo || '0000';
       if (data.remitos.some((r) => r.origen_id === origen_id && (r.area_id || null) === (area_id || null) && r.nro_area === nro_area && r.estado !== 'anulado')) fail(`El remito ${pref}-${String(nro_area).padStart(4, '0')} ya está cargado`);
-      const rem = { id: uid(), numero: data.nextNumero++, origen_id, destino_id, area_id: area_id || null, nro_area, nro_papel: pref + '-' + String(nro_area).padStart(4, '0'), entregado_por: entregado_por || '', bultos: bultos || {}, bultos_recibidos: null, estado: 'borrador', observaciones: observaciones || '', obs_recepcion: '', anulado_motivo: '', creado_por: me.id, creado_at: now, despachado_por: null, despachado_at: null, recibido_por: null, recibido_at: null };
+      const rem = { id: uid(), numero: data.nextNumero++, origen_id, destino_id, area_id: area_id || null, nro_area, nro_papel: pref + '-' + String(nro_area).padStart(4, '0'), fecha: fecha || dia(new Date().toISOString()), entregado_por: entregado_por || '', bultos: bultos || {}, bultos_recibidos: null, estado: 'borrador', observaciones: observaciones || '', obs_recepcion: '', anulado_motivo: '', creado_por: me.id, creado_at: now, despachado_por: null, despachado_at: null, recibido_por: null, recibido_at: null };
       data.remitos.push(rem);
       its.forEach((i) => data.items.push({ id: uid(), remito_id: rem.id, product_id: i.product_id || null, descripcion: i.descripcion || null, unidad: i.unidad || null, cortesia: !!i.cortesia, especial: !!i.especial, cantidad_enviada: Number(i.cantidad), cantidad_recibida: null, obs: '' }));
       let evt = event(rem, 'creado', its.length + ' productos');
       if (despachar) { rem.estado = 'en_transito'; rem.despachado_por = me.id; rem.despachado_at = now; evt = event(rem, 'despachado', null); }
       save(evt);
       return rem.id;
+    },
+    async editarRemito(id, p) {
+      const r = data.remitos.find((x) => x.id === id);
+      if (!(me.rol === 'admin' || (me.rol === 'obrador' && r.origen_id === me.location_id))) fail('No tenés permiso para editar este remito');
+      if (!['borrador', 'en_transito'].includes(r.estado)) fail('Solo se puede editar un remito que el local todavía no recibió');
+      const nro = parseInt(String(p.nro_area ?? '').replace(/\D/g, ''), 10);
+      if (!(nro > 0)) fail('Cargá el N° del remito de papel (talonario)');
+      const pref = data.areas.find((a) => a.id === r.area_id)?.prefijo || '0000';
+      if (nro !== r.nro_area && data.remitos.some((x) => x.id !== id && x.origen_id === r.origen_id && x.area_id === r.area_id && x.nro_area === nro && x.estado !== 'anulado')) fail(`El remito ${pref}-${String(nro).padStart(4, '0')} ya está cargado`);
+      const its = (p.items || []).filter((i) => Number(i.cantidad) > 0 && (i.product_id || (i.descripcion || '').trim()));
+      if (!its.length) fail('El remito tiene que tener al menos un producto');
+      const det = [];
+      if (nro !== r.nro_area) det.push(`N° ${pref}-${String(r.nro_area).padStart(4, '0')} → ${String(nro).padStart(4, '0')}`);
+      if (p.fecha && p.fecha !== r.fecha) det.push('fecha ' + p.fecha.split('-').reverse().join('/'));
+      Object.assign(r, { nro_area: nro, nro_papel: pref + '-' + String(nro).padStart(4, '0'), fecha: p.fecha || r.fecha, entregado_por: p.entregado_por || '', observaciones: p.observaciones || '', bultos: p.bultos || r.bultos });
+      if (r.estado === 'borrador' && p.destino_id) r.destino_id = p.destino_id;
+      const viejos = data.items.filter((i) => i.remito_id === id);
+      const quit = viejos.filter((i) => !its.some((x) => x.id === i.id));
+      let mod = 0, add = 0;
+      data.items = data.items.filter((i) => !quit.includes(i));
+      for (const x of its) {
+        const i = x.id && viejos.find((v) => v.id === x.id);
+        if (i) { if (i.cantidad_enviada !== Number(x.cantidad) || i.cortesia !== !!x.cortesia || i.especial !== !!x.especial) mod++; Object.assign(i, { cantidad_enviada: Number(x.cantidad), cortesia: !!x.cortesia, especial: !!x.especial, descripcion: x.descripcion ?? i.descripcion, unidad: x.unidad ?? i.unidad }); }
+        else { add++; data.items.push({ id: uid(), remito_id: id, product_id: x.product_id || null, descripcion: x.descripcion || null, unidad: x.unidad || null, cortesia: !!x.cortesia, especial: !!x.especial, cantidad_enviada: Number(x.cantidad), cantidad_recibida: null, obs: '' }); }
+      }
+      if (add) det.push(`+${add} producto${add > 1 ? 's' : ''}`);
+      if (mod) det.push(`${mod} cantidad${mod > 1 ? 'es corregidas' : ' corregida'}`);
+      if (quit.length) det.push(`${quit.length} quitado${quit.length > 1 ? 's' : ''}`);
+      save(event(r, 'editado', det.join(' · ') || 'Datos del remito actualizados'));
     },
     async despacharRemito(id) {
       const r = data.remitos.find((x) => x.id === id);
@@ -293,7 +324,7 @@ export function createDemoDB() {
     // ---- contraste: items despachados en el período (con destino) + ventas
     async listItemsDespachados(desde, hasta) {
       const rs = data.remitos.filter((r) => canSee(r) && r.despachado_at && r.estado !== 'anulado'
-        && dia(r.despachado_at) >= desde && dia(r.despachado_at) <= hasta);
+        && (r.fecha || dia(r.despachado_at)) >= desde && (r.fecha || dia(r.despachado_at)) <= hasta);
       const byId = new Map(rs.map((r) => [r.id, r]));
       return clone(data.items.filter((i) => byId.has(i.remito_id)).map((i) => { const r = byId.get(i.remito_id); return { ...i, destino_id: r.destino_id, origen_id: r.origen_id, area_id: r.area_id, estado: r.estado, remito: r }; }));
     },
