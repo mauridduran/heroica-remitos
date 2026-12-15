@@ -140,7 +140,7 @@ const prod = (id) => prods.find((p) => p.id === id);
 const area = (id) => areas.find((a) => a.id === id);
 const label = (r) => (area(r.area_id)?.prefijo || '0000') + '-' + String(r.nro_area ?? r.numero).padStart(4, '0');
 const evLabel = (e) => e.remito_label || e.label || '#' + (e.remito_numero ?? e.numero);
-const SECCIONES = { terminado: 'Productos terminados', masa_sola: 'Masa sola', intermedio: 'Elaborados / intermedios', materia_prima: 'Materias primas' };
+const SECCIONES = { terminado: 'Productos terminados', especial: 'Especiales / de temporada', masa_sola: 'Masa sola', intermedio: 'Elaborados / intermedios', materia_prima: 'Materias primas' };
 const BULTOS = ['tappers', 'latas', 'bowls'];
 const itemNombre = (i) => (i.product_id ? prod(i.product_id)?.nombre || '(producto eliminado)' : i.descripcion);
 const itemUnidad = (i) => (i.product_id ? prod(i.product_id)?.unidad : i.unidad) || '';
@@ -545,7 +545,7 @@ async function viewNuevo(v, editId) {
       </div>
       <div class="card">
         <div class="card-head"><h2>Productos</h2>
-          <div class="btn-row" style="align-items:center"><label class="small"><input type="checkbox" id="todas"> Ver todas las áreas</label><input id="q" placeholder="Buscar producto…" style="width:190px"></div></div>
+          <div class="btn-row" style="align-items:center"><button class="btn sm" id="add-esp" type="button">+ Producto especial</button><label class="small"><input type="checkbox" id="todas"> Ver todas las áreas</label><input id="q" placeholder="Buscar producto…" style="width:190px"></div></div>
         <div class="table-wrap" id="plist"></div>
       </div>
       <div class="card">
@@ -616,6 +616,22 @@ async function viewNuevo(v, editId) {
   $('#q').oninput = (e) => { st.q = e.target.value; drawList(); };
   $('#todas').onchange = (e) => { st.todas = e.target.checked; drawList(); };
   $$('[data-b]').forEach((i) => (i.oninput = () => (st.bultos[i.dataset.b] = Number(i.value) || 0)));
+  $('#add-esp').onclick = async () => {
+    const ar = area(st.area);
+    const r = await modalForm({ title: `Nuevo producto especial · ${ar?.nombre || ''}`, submit: 'Agregar al catálogo',
+      html: '<p class="muted" style="margin:0">Para productos de temporada o especiales (ej. Pannettone, torta del mes). Queda en el catálogo, en la sección "Especiales / de temporada" del área, y lo vas a poder volver a usar.</p>',
+      fields: [{ name: 'nombre', label: 'Nombre del producto', required: true }, { name: 'unidad', label: 'Unidad (u, g, docena…)', value: 'u', required: true }] });
+    if (!r) return;
+    try {
+      const id = await db.crearProductoEspecial(st.area, r.nombre, r.unidad);
+      await loadMaestros();
+      st.q = ''; $('#q').value = '';
+      drawList();
+      const inp = $(`#plist input[data-p="${id}"]`);
+      if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
+      toast(`"${r.nombre}" agregado: cargá la cantidad`);
+    } catch (e) { err(e); }
+  };
   $('#add-extra').onclick = () => { st.extras.push({ descripcion: '', unidad: '', tipo: 'normal', cantidad: '' }); drawExtras(); $(`#extras [data-x="${st.extras.length - 1}"]`)?.focus(); };
   const guardar = async (despachar, btn) => {
     if (!st.destino) return toast('Elegí el local de destino', { err: true });

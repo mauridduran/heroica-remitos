@@ -68,6 +68,7 @@ export async function createSupabaseDB(cfg) {
       const { id, ...rest } = p;
       ok(id ? await sb.from('products').update(rest).eq('id', id) : await sb.from('products').insert(rest));
     },
+    async crearProductoEspecial(area_id, nombre, unidad) { return ok(await sb.rpc('crear_producto_especial', { p_area: area_id, p_nombre: nombre, p_unidad: unidad || 'u' })); },
     async listAvisos() { return ok(await sb.from('location_avisos').select('*')); },
     async saveAvisos(a) { ok(await sb.from('location_avisos').upsert({ ...a, updated_at: new Date().toISOString() })); },
     async listProfiles() { return ok(await sb.from('profiles').select('*').order('created_at')); },

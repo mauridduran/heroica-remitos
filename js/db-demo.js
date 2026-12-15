@@ -3,7 +3,7 @@
 
 import { AREAS, PRODUCTOS } from './catalogo.js';
 
-const KEY = 'remitos_demo_v8';
+const KEY = 'remitos_demo_v9';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
 const clone = (o) => JSON.parse(JSON.stringify(o));
 // Día local (YYYY-MM-DD) de una fecha ISO
@@ -180,6 +180,18 @@ export function createDemoDB() {
       if (p.codigo && data.products.some((x) => x.codigo === p.codigo && x.id !== p.id)) fail('Ya existe un producto con ese código');
       if (p.id) Object.assign(data.products.find((x) => x.id === p.id), p); else data.products.push({ ...p, id: uid(), activo: true });
       save({ tipo: 'maestros' });
+    },
+    async crearProductoEspecial(area_id, nombre, unidad) {
+      if (!['admin', 'obrador'].includes(me.rol)) fail('No tenés permiso para cargar productos');
+      const n = String(nombre || '').trim().replace(/\s+/g, ' ');
+      if (n.length < 2) fail('Escribí el nombre del producto');
+      const ex = data.products.find((p) => p.area_id === area_id && p.nombre.toLowerCase() === n.toLowerCase());
+      if (ex) { ex.activo = true; save({ tipo: 'maestros' }); return ex.id; }
+      const a = data.areas.find((x) => x.id === area_id);
+      const max = Math.max(0, ...data.products.filter((p) => new RegExp('^' + a.codigo + '\\d+$').test(p.codigo || '')).map((p) => Number(p.codigo.slice(a.codigo.length))));
+      const p = { id: uid(), codigo: a.codigo + String(max + 1).padStart(3, '0'), nombre: n, unidad: unidad || 'u', seccion: 'especial', categoria: a.nombre, area_id, obrador_id: null, factor_hiopos: 1, codigo_hiopos: '', precio_costo: 0, precio_venta: 0, precio_franquicia: 0, activo: true };
+      data.products.push(p); save({ tipo: 'maestros' });
+      return p.id;
     },
     async listAvisos() { return clone(data.avisos || []); },
     async saveAvisos(a) {

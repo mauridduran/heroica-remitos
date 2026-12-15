@@ -438,7 +438,7 @@ export const PRODUCTOS = [
   "nombre": "Budín de pan",
   "unidad": "u",
   "seccion": "terminado",
-  "area": "LAM"
+  "area": "PAS"
  },
  {
   "codigo": "LAM018",
@@ -1055,5 +1055,19 @@ export const PRODUCTOS = [
   "unidad": "g",
   "seccion": "materia_prima",
   "area": "PAS"
+ },
+ {
+  "codigo": "PAS059",
+  "nombre": "Chajá",
+  "unidad": "u",
+  "seccion": "terminado",
+  "area": "PAS"
+ },
+ {
+  "codigo": "PAN021",
+  "nombre": "Pannettone",
+  "unidad": "u",
+  "seccion": "especial",
+  "area": "PAN"
  }
 ];
