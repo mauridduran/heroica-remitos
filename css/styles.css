@@ -223,3 +223,7 @@ tr.sec td { background: var(--surface-2); font-size: 11px; font-weight: 700; let
 
 /* pasos del remito: se acomodan solos (4 o 5 pasos) */
 .steps { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+
+/* sección del menú (Compras de insumos) */
+.nav-sec { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 14px 10px 4px; }
+.nav { overflow-y: auto; }
