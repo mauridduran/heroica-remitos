@@ -1,5 +1,6 @@
 // Backend real: Supabase (Postgres + Auth + Realtime).
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { comprasSupabaseAPI } from './compras-db-supabase.js';
 
 export async function createSupabaseDB(cfg) {
   // El link del mail de recupero vuelve con "#...type=recovery" (o con un error si venció).
@@ -33,6 +34,7 @@ export async function createSupabaseDB(cfg) {
 
   return {
     mode: 'supabase',
+    ...comprasSupabaseAPI(sb, ok, all),
     // ---- auth
     async getProfile() { return loadProfile(); },
     async signIn(email, password) {
@@ -158,6 +160,7 @@ export async function createSupabaseDB(cfg) {
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'remito_eventos' }, (p) => {
           const e = p.new; cb({ tipo: e.tipo, numero: e.remito_numero, label: e.remito_label, detalle: e.detalle, usuario_nombre: e.usuario_nombre, remito_id: e.remito_id });
         })
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'compra_eventos' }, (p) => cb({ compras: true, ...p.new }))
         .subscribe();
       return () => sb.removeChannel(ch);
     },

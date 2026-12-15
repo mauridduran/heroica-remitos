@@ -2,6 +2,7 @@
 // tiempo real entre pestañas abiertas. Misma interfaz que db-supabase.js.
 
 import { AREAS, PRODUCTOS } from './catalogo.js';
+import { seedCompras, comprasDemoAPI } from './compras-db-demo.js';
 
 const KEY = 'remitos_demo_v9';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
@@ -128,7 +129,8 @@ function seed() {
 export function createDemoDB() {
   const load = () => { try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s); } catch {} return null; };
   let data = load();
-  if (!data) { data = seed(); try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} }
+  if (!data) data = seed();
+  if (seedCompras(data) || !localStorage.getItem(KEY)) { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} }
 
   const subs = new Set();
   const bc = 'BroadcastChannel' in window ? new BroadcastChannel('remitos_demo') : null;
@@ -154,12 +156,13 @@ export function createDemoDB() {
 
   return {
     mode: 'demo',
+    ...comprasDemoAPI({ getData: () => data, getMe: () => me, save, fail }),
     // ---- auth
     async getProfile() { return me ? clone(me) : null; },
     async demoUsers() { return clone(data.profiles); },
     async signInDemo(id) { me = data.profiles.find((p) => p.id === id); sessionStorage.setItem('demo_user', id); return clone(me); },
     async signOut() { me = null; sessionStorage.removeItem('demo_user'); },
-    async resetDemo() { localStorage.removeItem(KEY); data = seed(); save({ tipo: 'reset' }); },
+    async resetDemo() { localStorage.removeItem(KEY); data = seed(); seedCompras(data); save({ tipo: 'reset' }); },
 
     // ---- maestros
     async listLocations() { return clone(data.locations); },

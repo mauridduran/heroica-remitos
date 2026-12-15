@@ -1,4 +1,5 @@
 import { createDemoDB } from './db-demo.js';
+import { initCompras, comprasNav, comprasRoute, comprasOnLive } from './compras.js';
 
 const cfg = window.APP_CONFIG || {};
 
@@ -91,7 +92,7 @@ const estadoAdmin = (r) => {
   return difPendiente(r) ? 'facturado' : 'cerrado';
 };
 const badgeAdmin = (r) => { const e = ESTADOS_ADMIN[estadoAdmin(r)]; return `<span class="badge b-${e.c}">${esc(e.l)}</span>`; };
-const ROLES = { admin: 'Administración', obrador: 'Obrador', local: 'Local', pendiente: 'Pendiente' };
+const ROLES = { admin: 'Administración', obrador: 'Obrador', local: 'Local', galpon: 'Galpón (compras)', pendiente: 'Pendiente' };
 const badge = (estado) => { const e = ESTADOS[estado] || { l: estado, c: 'gray' }; return `<span class="badge b-${e.c}">${esc(e.l)}</span>`; };
 
 function toast(msg, opts = {}) {
@@ -172,7 +173,9 @@ async function loadMaestros() { [locs, prods, areas] = await Promise.all([db.lis
 // ======================================================================
 async function boot() {
   try {
-    if (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) {
+    // ?demo en la dirección abre el modo demo (datos de prueba en el navegador) aunque haya base configurada
+    const forzarDemo = new URLSearchParams(location.search).has('demo');
+    if (!forzarDemo && cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) {
       const m = await import('./db-supabase.js');
       db = await m.createSupabaseDB(cfg);
       const rec = await db.recoveryState();
@@ -197,7 +200,7 @@ async function start() {
   renderShell();
   db.subscribe(onLive);
   window.addEventListener('hashchange', route);
-  if (!location.hash) location.hash = '#/tablero';
+  if (!location.hash) location.hash = me.rol === 'galpon' ? '#/compras' : '#/tablero';
   route();
   setInterval(() => $$('[data-ago]').forEach((el) => (el.textContent = hace(el.dataset.ago))), 30000);
 }
@@ -205,7 +208,8 @@ async function start() {
 async function onLive(evt) {
   if (!evt) return;
   if (evt.tipo === 'maestros' || evt.tipo === 'reset') await loadMaestros();
-  if (evt.numero) {
+  if (comprasOnLive(evt)) { /* aviso de compras ya mostrado */ }
+  else if (evt.numero) {
     const e = EVENTOS[evt.tipo];
     toast(`Remito ${evLabel(evt)}: ${e ? e.l : evt.tipo}${evt.usuario_nombre ? ' · ' + evt.usuario_nombre : ''}`, {
       onClick: () => evt.remito_id && (location.hash = '#/remitos/' + evt.remito_id),
@@ -233,7 +237,7 @@ async function renderLogin() {
       <div class="user-pick">${users.map((u) => `<button data-u="${u.id}"><span><b>${esc(u.nombre)}</b><br><span class="muted small">${esc(ROLES[u.rol])}${u.location_id ? ' · ' + esc(lname(u.location_id)) : ''}</span></span><span>→</span></button>`).join('')}</div>
       <p class="small muted" style="margin-top:16px"><a href="#" id="reset">Reiniciar datos de demo</a></p>
     </div></div>`;
-    $$('[data-u]').forEach((b) => (b.onclick = async () => { me = await db.signInDemo(b.dataset.u); location.hash = '#/tablero'; start(); }));
+    $$('[data-u]').forEach((b) => (b.onclick = async () => { me = await db.signInDemo(b.dataset.u); location.hash = me.rol === 'galpon' ? '#/compras' : '#/tablero'; start(); }));
     $('#reset').onclick = async (e) => { e.preventDefault(); if (confirm('¿Borrar los datos de demo y regenerarlos?')) { await db.resetDemo(); renderLogin(); } };
     return;
   }
@@ -333,6 +337,8 @@ function renderPendiente() {
 //  Shell y ruteo
 // ======================================================================
 function navItems() {
+  const compras = comprasNav();
+  if (me.rol === 'galpon') return compras;
   const items = [['tablero', '◉', 'Tablero en vivo'], ['remitos', '☰', 'Remitos']];
   if (can.crear()) items.push(['remitos/nuevo', '+', 'Nuevo remito']);
   if (me.rol !== 'local') items.push(['diferencias', '±', 'Diferencias']);
@@ -340,6 +346,7 @@ function navItems() {
   if (can.admin()) items.push(['franquicias', '◈', 'Franquicias']);
   if (me.rol !== 'obrador') items.push(['contraste', '⇄', 'Enviado vs. vendido']);
   if (can.admin()) items.push(['ventas', '↥', 'Ventas HioPos'], ['config', '⚙', 'Configuración']);
+  if (compras.length) items.push(['__sec', '', 'Compras de insumos'], ...compras);
   return items;
 }
 
@@ -350,7 +357,7 @@ function renderShell() {
     <div class="shell">
       <nav class="nav" id="nav">
         <div class="brand"><div class="brand-logo">R</div>${esc(cfg.EMPRESA || 'Control de Remitos')}</div>
-        ${navItems().map(([h, ico, l]) => `<a href="#/${h}" data-r="${h}"><span class="ico">${ico}</span>${l}</a>`).join('')}
+        ${navItems().map(([h, ico, l]) => (h === '__sec' ? `<div class="nav-sec">${l}</div>` : `<a href="#/${h}" data-r="${h}"><span class="ico">${ico}</span>${l}</a>`)).join('')}
         <div class="spacer"></div>
         ${db.mode === 'demo' ? '<div class="demo-banner">Modo demo</div>' : ''}
         <div class="userbox">
@@ -368,11 +375,14 @@ function renderShell() {
 async function route() {
   const path = location.hash.replace(/^#\/?/, '') || 'tablero';
   $('#nav')?.classList.remove('open');
-  $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.r === path || (a.dataset.r === 'remitos' && /^remitos\/(?!nuevo)/.test(path))));
+  const rutasNav = $$('.nav a').map((a) => a.dataset.r);
+  $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.r === path || (a.dataset.r === 'remitos' && /^remitos\/(?!nuevo)/.test(path)) || (a.dataset.r === 'compras' && path.startsWith('compras/') && !rutasNav.includes(path))));
   S.refresh = null;
   const v = $('#view');
+  if (me.rol === 'galpon' && !path.startsWith('compras')) { location.hash = '#/compras'; return; }
   try {
-    if (path === 'tablero') await viewTablero(v);
+    if (path.startsWith('compras')) await comprasRoute(path, v);
+    else if (path === 'tablero') await viewTablero(v);
     else if (path === 'remitos') await viewRemitos(v);
     else if (path === 'remitos/nuevo') await viewNuevo(v);
     else if (/^remitos\/[^/]+\/editar$/.test(path)) await viewNuevo(v, path.split('/')[1]);
@@ -1500,13 +1510,13 @@ async function viewConfig(v) {
     };
     out.innerHTML = `<div class="card"><div class="card-head"><h2>Obradores y locales</h2><button class="btn primary sm" id="add">+ Agregar</button></div><div class="table-wrap"><table>
       <thead><tr><th>Nombre</th><th>Tipo</th><th>Abastecido por</th><th>Avisos al despachar</th><th>Código tienda HioPos</th><th>Estado</th><th></th></tr></thead>
-      <tbody>${[...locs].sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === 'obrador' ? -1 : 1) || ((a.activo === false) - (b.activo === false)) || a.nombre.localeCompare(b.nombre)).map((l) => `<tr><td><b>${esc(l.nombre)}</b></td><td>${l.tipo === 'obrador' ? '<span class="badge b-blue">Obrador</span>' : l.es_franquicia ? '<span class="badge b-amber">Franquicia</span>' : '<span class="badge b-green">Local propio</span>'}</td><td>${l.tipo === 'local' ? esc(l.obrador_id ? locName(l.obrador_id) : 'Cualquier obrador') : '—'}</td><td class="small">${avisoTxt(avisos.find((a) => a.location_id === l.id), l.tipo)}</td><td>${esc(l.codigo_hiopos || '—')}</td><td>${l.activo === false ? 'Inactivo' : 'Activo'}</td><td class="num"><button class="btn sm" data-e="${l.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>
+      <tbody>${[...locs].sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === 'obrador' ? -1 : 1) || ((a.activo === false) - (b.activo === false)) || a.nombre.localeCompare(b.nombre)).map((l) => `<tr><td><b>${esc(l.nombre)}</b></td><td>${l.tipo === 'galpon' ? '<span class="badge b-gray">Galpón</span>' : l.tipo === 'obrador' ? '<span class="badge b-blue">Obrador</span>' : l.es_franquicia ? '<span class="badge b-amber">Franquicia</span>' : '<span class="badge b-green">Local propio</span>'}</td><td>${l.tipo === 'local' ? esc(l.obrador_id ? locName(l.obrador_id) : 'Cualquier obrador') : '—'}</td><td class="small">${avisoTxt(avisos.find((a) => a.location_id === l.id), l.tipo)}</td><td>${esc(l.codigo_hiopos || '—')}</td><td>${l.activo === false ? 'Inactivo' : 'Activo'}</td><td class="num"><button class="btn sm" data-e="${l.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>
       <p class="small muted" style="margin-top:10px">Al despachar un remito se manda un mail a los encargados del local, a administración y al mail de avisos del local, y un WhatsApp al número del local. Para activar el WhatsApp, desde ese celular mandá <b>I allow callmebot to send me messages</b> al contacto <b>+34 644 45 70 57</b> y cargá acá el código (apikey) que responde.</p>`;
     const edit = async (l = {}) => {
       const av = avisos.find((a) => a.location_id === l.id) || {};
       const r = await modalForm({ title: l.id ? 'Editar sede' : 'Nueva sede', fields: [
         { name: 'nombre', label: 'Nombre', value: l.nombre, required: true },
-        { name: 'tipo', label: 'Tipo', type: 'select', value: l.tipo || 'local', options: [{ value: 'obrador', label: 'Obrador' }, { value: 'local', label: 'Local' }] },
+        { name: 'tipo', label: 'Tipo', type: 'select', value: l.tipo || 'local', options: [{ value: 'obrador', label: 'Obrador' }, { value: 'local', label: 'Local' }, { value: 'galpon', label: 'Galpón de logística (compras)' }] },
         { name: 'es_franquicia', label: 'Propio o franquicia (solo locales)', type: 'select', value: String(!!l.es_franquicia), options: [{ value: 'false', label: 'Local propio' }, { value: 'true', label: 'Franquicia' }] },
         { name: 'obrador_id', label: 'Abastecido por (solo locales)', type: 'select', value: l.obrador_id || '', options: [{ value: '', label: 'Cualquier obrador' }, ...obradores().map((o) => ({ value: o.id, label: o.nombre }))] },
         { name: 'codigo_hiopos', label: 'Código / nombre de tienda en HioPos', value: l.codigo_hiopos },
@@ -1605,6 +1615,7 @@ async function viewConfig(v) {
       if (!r) return;
       const l = locs.find((x) => x.id === r.location_id);
       if ((r.rol === 'obrador' || r.rol === 'local') && (!l || l.tipo !== r.rol)) return toast(`Un usuario de rol "${ROLES[r.rol]}" necesita un ${r.rol} asignado`, { err: true });
+      if (r.rol === 'galpon' && !locs.some((x) => x.galpon_id === r.location_id)) return toast('Un usuario de rol "Galpón" necesita tener asignado un galpón (el de Rosario, o Palermo)', { err: true });
       try { await db.saveProfile({ id: u.id, ...r, location_id: r.location_id || null }); toast('Usuario actualizado'); viewConfig(v); } catch (e) { err(e); }
     }));
   }
@@ -1620,4 +1631,8 @@ function downloadCSV(name, rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+initCompras({
+  db: () => db, me: () => me, locs: () => locs, loadMaestros, S,
+  $, $$, esc, toast, err, modalForm, fmtN, fmtQ, fmt$, fmtFH, fmtD, hoy, haceDias, okFecha, hace, parseQty, qtyOk, downloadXLSX,
+});
 boot();
