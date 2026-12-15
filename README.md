@@ -75,6 +75,29 @@ Hay un archivo de ejemplo en `ejemplos/ventas_hiopos_ejemplo.csv`.
 
 **Factor HioPos**: si un producto se envía entero y se vende fraccionado (por ejemplo, una tarta entera que se vende en 8 porciones), cargar `8` en *Unidades HioPos por unidad enviada* y el contraste lo convierte solo.
 
+## Compras centralizadas de insumos (15/12/2026)
+
+Cada sede pide sus insumos, Administración los compra **con la razón social de la sede** y el proveedor entrega en el galpón, que después despacha a cada sede.
+
+- **Rosario**: todo llega al **Galpón Logística Rosario** y sale a Obrador Güemes, Alto Rosario, Centro, Florida y Funes.
+- **Buenos Aires**: **Palermo** centraliza (es su propio galpón) y despacha a DOT. Lo que pide Palermo queda recibido al llegar la compra.
+
+| Paso | Quién | Pantalla |
+|---|---|---|
+| 1. Pedido (P-0001) | Sede: local u obrador | *Pedir insumos*: catálogo del galpón, primero los de pedido frecuente; buscador; renglones fuera de catálogo; borrador guardado en el navegador |
+| 2. Orden de compra (OC-0001) | Administración | *Comprar*: lo pendiente agrupado por proveedor; se genera **una OC por proveedor y razón social**, con entrega en el galpón. Opciones: «Hay stock» (sale del galpón sin comprar) y «Rechazar» con motivo |
+| 3. Envío al proveedor | Administración | Detalle de la OC: «Copiar para el proveedor», botón de WhatsApp (si el proveedor tiene número) e impresión |
+| 4. Recepción en el galpón | Galpón (rol «Galpón») u obrador Palermo | ✓ por renglón; lo que no llegó o faltó vuelve a «por comprar»; N° y monto de factura opcionales |
+| 5. Despacho (D-0001) | Galpón | *Despachar*: lo que está en el galpón, agrupado por sede |
+| 6. Recepción en la sede | Sede | ✓ por insumo, con diferencias marcadas |
+
+- Estados del renglón: Por comprar → Comprado → En el galpón → En camino → Recibido (o Rechazado). El pedido queda Pendiente / En proceso / Completo / Cancelado.
+- Las sedes no ven precios; las OC solo las ven Administración y el galpón de entrega.
+- *Catálogo de insumos* (admin): insumos por galpón, proveedores (CUIT, contacto, WhatsApp), razones sociales y qué galpón y razón social usa cada sede.
+- Catálogo inicial: `datos/compras/*.md` (planillas de control de Rosario y BA, al 15/12/2026) → `python3 tools/generar_insumos.py` → `js/insumos.js` (demo) y `supabase/seed_compras.sql`. 396 insumos Rosario, 348 BA, 53 proveedores.
+- Base: `supabase/migracion_2026-12-15_compras.sql` y después `supabase/seed_compras.sql`. Código: `js/compras.js` (pantallas), `js/compras-db-supabase.js`, `js/compras-db-demo.js`.
+- Agregar `?demo` a la dirección abre el modo demo aunque haya base configurada (sirve para capacitar sin tocar datos reales).
+
 ## Estructura
 
 ```
