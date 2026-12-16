@@ -227,3 +227,10 @@ tr.sec td { background: var(--surface-2); font-size: 11px; font-weight: 700; let
 /* sección del menú (Compras de insumos) */
 .nav-sec { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 14px 10px 4px; }
 .nav { overflow-y: auto; }
+
+/* Facturación */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; cursor: pointer; opacity: .55; }
+.chip.on { opacity: 1; background: var(--surface-2); }
+.chip input { margin: 0; }
+tr.row-sel td { background: var(--surface-2); }
