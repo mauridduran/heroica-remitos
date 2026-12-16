@@ -343,6 +343,7 @@ function navItems() {
   if (can.crear()) items.push(['remitos/nuevo', '+', 'Nuevo remito']);
   if (me.rol !== 'local') items.push(['diferencias', '±', 'Diferencias']);
   if (me.rol !== 'local') items.push(['reportes', '▤', 'Reportes']);
+  if (can.admin()) items.push(['facturacion', '$', 'Facturación']);
   if (can.admin()) items.push(['franquicias', '◈', 'Franquicias']);
   if (me.rol !== 'obrador') items.push(['contraste', '⇄', 'Enviado vs. vendido']);
   if (can.admin()) items.push(['ventas', '↥', 'Ventas HioPos'], ['config', '⚙', 'Configuración']);
@@ -391,6 +392,7 @@ async function route() {
     else if (path === 'diferencias') await viewDiferencias(v);
     else if (path === 'reportes' && me.rol !== 'local') await viewReportes(v);
     else if (path === 'franquicias' && can.admin()) await viewFranquicias(v);
+    else if (path === 'facturacion' && can.admin()) await viewFacturacion(v);
     else if (path === 'ventas') await viewVentas(v);
     else if (path === 'config') await viewConfig(v);
     else v.innerHTML = '<div class="empty">Página no encontrada</div>';
@@ -1140,6 +1142,140 @@ async function viewFranquicias(v) {
 }
 
 // ======================================================================
+//  Facturación: lo recibido por cada local, listo para cargar en OpenWings
+// ======================================================================
+async function viewFacturacion(v) {
+  const f = fechasOk(S.facFilters || (S.facFilters = { desde: inicioMes(1), hasta: hoy(), origen: '', tab: 'pend', sel: '', excl: {} }), inicioMes(1), hoy());
+  const razones = await db.listRazones().catch(() => []);
+  const rsDe = (locId) => razones.find((r) => r.id === locs.find((l) => l.id === locId)?.razon_social_id);
+  const loc = (id) => locs.find((l) => l.id === id);
+  v.innerHTML = `
+    <div class="page-head"><div><h1>Facturación</h1><p>Lo que recibió cada local, sumado por producto con el código de OpenWings, para hacer una sola factura por período</p></div></div>
+    <div class="tabs" id="tabs"><button data-t="pend" class="${f.tab === 'pend' ? 'active' : ''}">Para facturar</button><button data-t="hist" class="${f.tab === 'hist' ? 'active' : ''}">Facturas cargadas</button></div>
+    <div class="filters card card-pad">
+      <label class="field"><span>Remitos desde</span><input type="date" id="f-desde" value="${f.desde}"></label>
+      <label class="field"><span>Hasta</span><input type="date" id="f-hasta" value="${f.hasta}"></label>
+      <label class="field"><span>Factura el obrador</span><select id="f-origen"><option value="">Todos</option>${obradores().map((o) => `<option value="${o.id}" ${f.origen === o.id ? 'selected' : ''}>${esc(o.nombre)}${rsDe(o.id) ? ' · ' + esc(rsDe(o.id).nombre) : ''}</option>`).join('')}</select></label>
+    </div>
+    <div id="fc"><div class="empty">Cargando…</div></div>`;
+  const bind = (id, key) => { const el = $(id); el.oninput = () => { if (el.type === 'date' && !okFecha(el.value)) return; f[key] = el.value; draw(); }; };
+  bind('#f-desde', 'desde'); bind('#f-hasta', 'hasta'); bind('#f-origen', 'origen');
+  $$('#tabs [data-t]').forEach((b) => (b.onclick = () => { f.tab = b.dataset.t; $$('#tabs [data-t]').forEach((x) => x.classList.toggle('active', x === b)); draw(); }));
+
+  const codOW = (i) => (i.product_id ? prod(i.product_id)?.codigo_openwings || '' : '');
+  const cliente = (locId) => {
+    const l = loc(locId), r = rsDe(locId);
+    return `<b>${esc(locName(locId))}</b> ${l?.es_franquicia ? '<span class="badge b-amber">Franquicia</span>' : ''}
+      <div class="small muted">${r ? esc(r.nombre) + (r.cuit ? ' · CUIT ' + esc(r.cuit) : '') : '<span class="badge b-amber">Sin razón social</span>'}${l?.cliente_openwings ? ' · Cliente OpenWings N° ' + esc(l.cliente_openwings) : ''}</div>`;
+  };
+  // Suma por producto (las cortesías van aparte, sin cargo)
+  const sumar = (items) => Object.values(groupBy(items, (i) => (i.cortesia ? 'c:' : '') + (i.product_id || 'x:' + norm(i.nombre)))).map((l) => ({
+    product_id: l[0].product_id, nombre: l[0].nombre, unidad: l[0].unidad, cortesia: !!l[0].cortesia, cod: codOW(l[0]),
+    cant: l.reduce((s, i) => s + i.real, 0), pf: l[0].pf, total: l.reduce((s, i) => s + i.real * i.pf, 0),
+  })).sort((a, b) => a.cortesia - b.cortesia || (a.cod || 'zzz').localeCompare(b.cod || 'zzz', 'es', { numeric: true }) || a.nombre.localeCompare(b.nombre));
+
+  const draw = async () => {
+    const out = $('#fc');
+    out.innerHTML = '<div class="empty">Cargando…</div>';
+    const rows = await cargarRenglones({ desde: f.desde, hasta: f.hasta, origen: f.origen });
+    if (f.tab === 'hist') return drawHist(out, rows.filter((i) => i.remito.facturado_at));
+    const pend = rows.filter((i) => ['recibido', 'con_diferencias'].includes(i.estado) && !i.remito.facturado_at);
+    const sinControlar = rows.filter((i) => i.estado === 'en_transito');
+    const grupos = Object.entries(groupBy(pend, (i) => i.origen_id + '|' + i.destino_id)).map(([key, its]) => {
+      const rems = Object.values(groupBy(its, (i) => i.remito_id)).map((l) => ({ id: l[0].remito_id, r: l[0].remito, its: l, total: l.reduce((s, i) => s + i.real * i.pf, 0) }))
+        .sort((a, b) => String(a.r.fecha).localeCompare(String(b.r.fecha)) || label(a.r).localeCompare(label(b.r)));
+      return { key, origen: its[0].origen_id, destino: its[0].destino_id, rems, total: rems.reduce((s, x) => s + x.total, 0),
+        enCamino: new Set(sinControlar.filter((i) => i.origen_id === its[0].origen_id && i.destino_id === its[0].destino_id).map((i) => i.remito_id)).size };
+    }).sort((a, b) => locName(a.origen).localeCompare(locName(b.origen)) || locName(a.destino).localeCompare(locName(b.destino)));
+    if (!grupos.some((g) => g.key === f.sel)) f.sel = grupos[0]?.key || '';
+    const nCamino = new Set(sinControlar.map((i) => i.remito_id)).size;
+    out.innerHTML = !grupos.length ? `<div class="empty">No hay remitos recibidos sin facturar en el período${nCamino ? ` · ${nCamino} remitos todavía no los controló el local` : ''}</div>` : `
+      <section class="card"><div class="card-head"><h2>Para facturar</h2><span class="small muted">remitos ya controlados por el local y sin factura</span></div><div class="table-wrap"><table>
+        <thead><tr><th>Factura</th><th>Cliente</th><th class="num">Remitos</th><th class="num">Neto (precio franquicia)</th><th></th></tr></thead>
+        <tbody>${grupos.map((g) => `<tr class="click ${g.key === f.sel ? 'row-sel' : ''}" data-g="${g.key}"><td><b>${esc(rsDe(g.origen)?.nombre || locName(g.origen))}</b><div class="small muted">${esc(locName(g.origen))}</div></td><td>${cliente(g.destino)}</td>
+          <td class="num">${g.rems.length}${g.enCamino ? `<div class="small muted">+${g.enCamino} sin controlar</div>` : ''}</td><td class="num">${fmt$(g.total)}</td><td class="num"><button class="btn sm ${g.key === f.sel ? 'primary' : ''}">Preparar factura</button></td></tr>`).join('')}</tbody></table></div></section>
+      <div id="fdet" style="margin-top:16px"></div>`;
+    $$('[data-g]', out).forEach((tr) => (tr.onclick = () => { f.sel = tr.dataset.g; draw(); }));
+    const g = grupos.find((x) => x.key === f.sel);
+    if (g) drawDetalle($('#fdet'), g);
+  };
+
+  const drawDetalle = (box, g) => {
+    const excl = (f.excl[g.key] ||= new Set());
+    const elegidos = g.rems.filter((x) => !excl.has(x.id));
+    const lineas = sumar(elegidos.flatMap((x) => x.its));
+    const cobra = lineas.filter((l) => !l.cortesia), cortes = lineas.filter((l) => l.cortesia);
+    const neto = cobra.reduce((s, l) => s + l.total, 0);
+    const sinCod = cobra.filter((l) => !l.cod).length, sinPrecio = cobra.filter((l) => !l.pf).length, libres = cobra.filter((l) => !l.product_id).length;
+    const lc = loc(g.destino), rsV = rsDe(g.origen), rsC = rsDe(g.destino);
+    box.innerHTML = `
+      <section class="card">
+        <div class="card-head"><div><h2>Factura de ${esc(rsV?.nombre || locName(g.origen))} a ${esc(rsC?.nombre || locName(g.destino))}</h2>
+          <div class="small muted">${esc(locName(g.destino))}${rsC?.cuit ? ' · CUIT ' + esc(rsC.cuit) : ''} · en OpenWings entrá a la empresa <b>${esc(rsV?.nombre || '—')}</b></div></div>
+          <label class="field" style="margin:0;max-width:170px"><span>N° de cliente en OpenWings</span><input id="cli-ow" value="${esc(lc?.cliente_openwings || '')}" placeholder="ej. 39"></label></div>
+        <div class="card-pad">
+          ${sinCod || sinPrecio || libres ? `<div class="callout"><span>${[sinCod && `${sinCod} productos sin código de OpenWings (cargalo en la columna Código, queda guardado)`, sinPrecio && `${sinPrecio} sin precio de franquicia (Configuración → Productos)`, libres && `${libres} renglones escritos a mano, sin producto del catálogo`].filter(Boolean).join(' · ')}</span></div>` : ''}
+          <div class="small muted" style="margin-bottom:6px">Remitos incluidos (destildá los que no van en esta factura):</div>
+          <div class="chips" id="rems">${g.rems.map((x) => `<label class="chip ${excl.has(x.id) ? '' : 'on'}" title="${fmt$(x.total)}"><input type="checkbox" data-r="${x.id}" ${excl.has(x.id) ? '' : 'checked'}> ${label(x.r)} · ${fmtD(x.r.fecha)}${x.r.estado === 'con_diferencias' ? ' <span class="badge b-amber">dif.</span>' : ''}</label>`).join('')}</div>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th style="width:150px">Código OpenWings</th><th>Producto</th><th>Unidad</th><th class="num">Cantidad</th><th class="num">Precio</th><th class="num">Subtotal</th></tr></thead>
+          <tbody>${cobra.map((l) => `<tr><td>${l.product_id ? `<input class="cod-ow" data-p="${l.product_id}" value="${esc(l.cod)}" placeholder="falta" style="width:130px${l.cod ? '' : ';border-color:var(--amber)'}">` : '<span class="muted">—</span>'}</td>
+            <td><b>${esc(l.nombre)}</b></td><td class="small">${esc(l.unidad)}</td><td class="num">${fmtQ(l.cant)}</td><td class="num">${l.pf ? fmtP(l.pf) : '<span class="badge b-amber">falta</span>'}</td><td class="num">${fmt$(l.total)}</td></tr>`).join('')}
+          ${cortes.length ? `<tr><td colspan="6" class="small muted">Cortesías (sin cargo): ${cortes.map((l) => `${esc(l.nombre)} × ${fmtQ(l.cant)}`).join(' · ')}</td></tr>` : ''}</tbody>
+          <tfoot><tr><td colspan="5" class="num"><b>Neto (${elegidos.length} remitos)</b></td><td class="num"><b>${fmt$(neto)}</b></td></tr></tfoot></table></div>
+        <div class="card-pad">
+          <p class="small muted" style="margin-top:0">En OpenWings: Ventas → Generación de comprobantes → <b>FC - Factura</b> al cliente ${esc(lc?.cliente_openwings || '(cargá el N°)')} y agregá estos productos con su cantidad. Los precios son los de la lista de franquicias, sin IVA: el total con IVA lo calcula OpenWings.</p>
+          <div class="btn-row"><button class="btn" id="b-copy">Copiar código y cantidad</button><button class="btn" id="b-xlsx">Excel de la factura</button><span style="flex:1"></span><button class="btn primary" id="b-fact" ${elegidos.length ? '' : 'disabled'}>Ya la cargué: marcar ${elegidos.length} remitos como facturados</button></div>
+        </div>
+      </section>`;
+    $$('#rems [data-r]', box).forEach((c) => (c.onchange = () => { c.checked ? excl.delete(c.dataset.r) : excl.add(c.dataset.r); drawDetalle(box, g); }));
+    $$('.cod-ow', box).forEach((inp) => (inp.onchange = async () => {
+      const val = inp.value.trim(), p = prod(inp.dataset.p);
+      try { await db.saveProduct({ id: p.id, codigo_openwings: val || null }); p.codigo_openwings = val || null; toast(val ? `Código ${val} guardado para ${p.nombre}` : 'Código borrado'); drawDetalle(box, g); } catch (e) { err(e); }
+    }));
+    $('#cli-ow', box).onchange = async (e) => {
+      const val = e.target.value.trim();
+      try { await db.saveLocation({ id: lc.id, cliente_openwings: val || null }); lc.cliente_openwings = val || null; toast('N° de cliente guardado'); } catch (er) { err(er); }
+    };
+    $('#b-copy', box).onclick = async () => {
+      const txt = cobra.map((l) => [l.cod || '(sin código) ' + l.nombre, String(Math.round(l.cant * 1000) / 1000).replace('.', ',')].join('\t')).join('\n');
+      try { await navigator.clipboard.writeText(txt); toast(`Copiados ${cobra.length} renglones (código y cantidad)`); } catch { toast('No se pudo copiar: usá el Excel', { err: true }); }
+    };
+    $('#b-xlsx', box).onclick = () => downloadXLSX(`factura_${norm(locName(g.destino)).replace(/\W+/g, '_')}_${f.desde}_${f.hasta}.xlsx`, {
+      Factura: [['Código OpenWings', 'Producto', 'Unidad', 'Cantidad', 'Precio', 'Subtotal'], ...cobra.map((l) => [l.cod, l.nombre, l.unidad, l.cant, l.pf, Math.round(l.total * 100) / 100]), [], ['', 'Neto', '', '', '', Math.round(neto * 100) / 100],
+        ...(cortes.length ? [[], ['', 'Cortesías (sin cargo)'], ...cortes.map((l) => [l.cod, l.nombre, l.unidad, l.cant, 0, 0])] : [])],
+      Remitos: [['Remito', 'Fecha', 'Estado', 'Neto'], ...elegidos.map((x) => [label(x.r), fmtD(x.r.fecha), ESTADOS[x.r.estado]?.l || x.r.estado, Math.round(x.total)])],
+      Datos: [['Factura', rsV?.nombre || locName(g.origen)], ['Cliente', rsC?.nombre || ''], ['CUIT', rsC?.cuit || ''], ['Local', locName(g.destino)], ['N° cliente OpenWings', lc?.cliente_openwings || ''], ['Período de remitos', fmtD(f.desde) + ' al ' + fmtD(f.hasta)]],
+    });
+    $('#b-fact', box).onclick = async () => {
+      const res = await modalForm({ title: 'Marcar como facturados', submit: `Marcar ${elegidos.length} remitos`,
+        html: `<p class="muted" style="margin:0">Confirmá que cargaste en OpenWings la factura a <b>${esc(rsC?.nombre || locName(g.destino))}</b> por ${fmt$(neto)} neto. Los ${elegidos.length} remitos quedan como facturados con este número y no vuelven a aparecer acá.</p>`,
+        fields: [{ name: 'nro', label: 'N° de factura (ej. A 0001-00001234)', required: true }] });
+      if (!res) return;
+      try { const ids = elegidos.map((x) => x.id); await db.marcarFacturadoLote(ids, res.nro); excl.clear(); toast(`${ids.length} remitos marcados con la factura ${res.nro}`); draw(); } catch (e) { err(e); }
+    };
+  };
+
+  const drawHist = (out, rows) => {
+    const facts = Object.values(groupBy(rows, (i) => i.destino_id + '|' + (i.remito.nro_factura || 'sin-nro:' + i.remito_id))).map((l) => ({
+      destino: l[0].destino_id, origen: l[0].origen_id, nro: l[0].remito.nro_factura || '', fecha: l.map((i) => i.remito.facturado_at).sort().pop(),
+      rems: [...new Set(l.map((i) => label(i.remito)))], neto: l.reduce((s, i) => s + i.real * i.pf, 0),
+    })).sort((a, b) => b.fecha.localeCompare(a.fecha));
+    out.innerHTML = !facts.length ? '<div class="empty">No hay remitos facturados en el período</div>' : `
+      <section class="card"><div class="card-head"><h2>Facturas cargadas</h2><button class="btn sm" id="h-xlsx">Exportar a Excel</button></div><div class="table-wrap"><table>
+        <thead><tr><th>Cargada</th><th>N° factura</th><th>Factura</th><th>Cliente</th><th>Remitos</th><th class="num">Neto</th></tr></thead>
+        <tbody>${facts.map((x) => `<tr><td class="small nowrap">${fmtFH(x.fecha)}</td><td><b>${esc(x.nro || '—')}</b></td><td class="small">${esc(rsDe(x.origen)?.nombre || locName(x.origen))}</td><td>${cliente(x.destino)}</td><td class="small">${x.rems.length} · ${esc(x.rems.slice(0, 6).join(', '))}${x.rems.length > 6 ? '…' : ''}</td><td class="num">${fmt$(x.neto)}</td></tr>`).join('')}</tbody></table></div></section>`;
+    $('#h-xlsx').onclick = () => downloadXLSX(`facturas_${f.desde}_${f.hasta}.xlsx`, {
+      Facturas: [['Cargada', 'N° factura', 'Factura', 'Cliente', 'Local', 'Remitos', 'Neto'], ...facts.map((x) => [fmtFH(x.fecha), x.nro, rsDe(x.origen)?.nombre || locName(x.origen), rsDe(x.destino)?.nombre || '', locName(x.destino), x.rems.join(', '), Math.round(x.neto)])],
+    });
+  };
+
+  draw();
+  S.refresh = () => draw();
+}
+
+// ======================================================================
 //  Contraste: enviado vs vendido
 // ======================================================================
 async function viewContraste(v) {
@@ -1520,6 +1656,7 @@ async function viewConfig(v) {
         { name: 'es_franquicia', label: 'Propio o franquicia (solo locales)', type: 'select', value: String(!!l.es_franquicia), options: [{ value: 'false', label: 'Local propio' }, { value: 'true', label: 'Franquicia' }] },
         { name: 'obrador_id', label: 'Abastecido por (solo locales)', type: 'select', value: l.obrador_id || '', options: [{ value: '', label: 'Cualquier obrador' }, ...obradores().map((o) => ({ value: o.id, label: o.nombre }))] },
         { name: 'codigo_hiopos', label: 'Código / nombre de tienda en HioPos', value: l.codigo_hiopos },
+        { name: 'cliente_openwings', label: 'N° de cliente en OpenWings (solo locales; en la empresa del obrador que le factura)', value: l.cliente_openwings || '' },
         { name: 'activo', label: 'Estado', type: 'select', value: String(l.activo !== false), options: yesno },
         ...(l.tipo === 'obrador' ? [
           { name: 'av_email', label: 'Mail del obrador: recibe cada despacho y cada recepción (opcional, varios separados por coma)', value: av.email || '' },
@@ -1534,7 +1671,7 @@ async function viewConfig(v) {
       if (!r) return;
       const { av_email, av_whatsapp, av_apikey, ...loc } = r;
       try {
-        await db.saveLocation({ ...(l.id ? { id: l.id } : {}), ...loc, obrador_id: loc.tipo === 'local' && loc.obrador_id ? loc.obrador_id : null, es_franquicia: loc.tipo === 'local' && loc.es_franquicia === 'true', activo: loc.activo === 'true' });
+        await db.saveLocation({ ...(l.id ? { id: l.id } : {}), ...loc, obrador_id: loc.tipo === 'local' && loc.obrador_id ? loc.obrador_id : null, es_franquicia: loc.tipo === 'local' && loc.es_franquicia === 'true', cliente_openwings: (loc.cliente_openwings || '').trim() || null, activo: loc.activo === 'true' });
         if (l.id) await db.saveAvisos({ location_id: l.id, email: (av_email || '').trim() || null, whatsapp: (av_whatsapp || '').replace(/[^\d+]/g, '') || null, callmebot_apikey: (av_apikey || '').trim() || null });
         await loadMaestros(); toast('Guardado'); viewConfig(v);
       } catch (e) { err(e); }
@@ -1579,6 +1716,7 @@ async function viewConfig(v) {
         { name: 'seccion', label: 'Sección', type: 'select', value: p.seccion || 'terminado', options: Object.entries(SECCIONES).map(([value, label]) => ({ value, label })) },
         { name: 'obrador_id', label: 'Solo lo produce el obrador', type: 'select', value: p.obrador_id || '', options: [{ value: '', label: 'Cualquiera' }, ...obradores().map((l) => ({ value: l.id, label: l.nombre }))] },
         { name: 'codigo_hiopos', label: 'Código de artículo en HioPos', value: p.codigo_hiopos },
+        { name: 'codigo_openwings', label: 'Código en OpenWings (facturación, ej. 515-000721)', value: p.codigo_openwings || '' },
         { name: 'factor_hiopos', label: 'Unidades HioPos por unidad enviada', type: 'number', value: p.factor_hiopos ?? 1 },
         { name: 'precio_costo', label: 'Costo por unidad (si es en g, por gramo: $ 4.500 el kilo = 4,5)', type: 'number', value: p.precio_costo ?? 0 },
         { name: 'precio_venta', label: 'Precio de venta (por unidad / por gramo)', type: 'number', value: p.precio_venta ?? 0 },
@@ -1586,7 +1724,7 @@ async function viewConfig(v) {
         { name: 'activo', label: 'Estado', type: 'select', value: String(p.activo !== false), options: yesno },
       ] });
       if (!r) return;
-      try { await db.saveProduct({ ...(p.id ? { id: p.id } : {}), ...r, obrador_id: r.obrador_id || null, area_id: r.area_id || null, categoria: area(r.area_id)?.nombre || null, factor_hiopos: r.factor_hiopos || 1, codigo: r.codigo || null, activo: r.activo === 'true' }); await loadMaestros(); toast('Producto guardado'); viewConfig(v); } catch (e) { err(e); }
+      try { await db.saveProduct({ ...(p.id ? { id: p.id } : {}), ...r, obrador_id: r.obrador_id || null, area_id: r.area_id || null, categoria: area(r.area_id)?.nombre || null, factor_hiopos: r.factor_hiopos || 1, codigo: r.codigo || null, codigo_openwings: (r.codigo_openwings || '').trim() || null, activo: r.activo === 'true' }); await loadMaestros(); toast('Producto guardado'); viewConfig(v); } catch (e) { err(e); }
     };
     $('#add').onclick = () => edit();
     $('#pq').oninput = (e) => drawP(e.target.value);

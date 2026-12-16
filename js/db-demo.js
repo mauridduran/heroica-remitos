@@ -309,6 +309,18 @@ export function createDemoDB() {
       r.facturado_at = new Date().toISOString(); r.facturado_por = me.id; r.nro_factura = nro || '';
       save(event(r, 'facturado', nro ? 'Factura ' + nro : 'Cargado en facturación'));
     },
+    async marcarFacturadoLote(ids, nro) {
+      if (me.rol !== 'admin') fail('Solo administración puede marcar la facturación');
+      nro = String(nro || '').trim();
+      if (!nro) fail('Cargá el N° de factura');
+      const rs = data.remitos.filter((x) => ids.includes(x.id));
+      const mal = rs.filter((r) => !['recibido', 'con_diferencias'].includes(r.estado) || r.facturado_at).length;
+      if (mal || rs.length !== ids.length) fail(`${mal || ids.length - rs.length} remito(s) ya estaban facturados o todavía no los recibió el local. Actualizá la pantalla.`);
+      const t = new Date().toISOString();
+      rs.forEach((r) => { r.facturado_at = t; r.facturado_por = me.id; r.nro_factura = nro; event(r, 'facturado', 'Factura ' + nro); });
+      save({ tipo: 'facturado' });
+      return rs.length;
+    },
     async anularRemito(id, motivo) {
       const r = data.remitos.find((x) => x.id === id);
       if (!(me.rol === 'admin' || (me.rol === 'obrador' && r.origen_id === me.location_id && ['borrador', 'en_transito'].includes(r.estado)))) fail('No tenés permiso para anular este remito');

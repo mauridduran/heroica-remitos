@@ -106,6 +106,7 @@ export async function createSupabaseDB(cfg) {
     },
     async marcarLlegado(id) { ok(await sb.rpc('marcar_llegado', { p_id: id })); },
     async marcarFacturado(id, nro) { ok(await sb.rpc('marcar_facturado', { p_id: id, p_nro: nro || '' })); },
+    async marcarFacturadoLote(ids, nro) { return ok(await sb.rpc('marcar_facturado_lote', { p_ids: ids, p_nro: nro })); },
     async anularRemito(id, motivo) { ok(await sb.rpc('anular_remito', { p_id: id, p_motivo: motivo })); },
     async resolverDiferencia(id, tipo, obs) { ok(await sb.rpc('resolver_diferencia', { p_id: id, p_tipo: tipo, p_obs: obs || '' })); },
     // Renglones con diferencia (enviado ≠ recibido) de remitos recibidos en el período
