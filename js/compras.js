@@ -259,7 +259,7 @@ async function viewPedir(v) {
     $('#c-res').innerHTML = `<div class="kpis">
       <div class="card kpi"><div class="label">Contados</div><div class="value">${cont}<span class="small muted"> / ${total}</span></div><div class="sub">artículos del ${st.tipo === 'miercoles' ? 'refuerzo del miércoles' : 'conteo del domingo'}</div></div>
       <div class="card kpi"><div class="label">A pedir</div><div class="value">${aPedir}</div><div class="sub">renglones con cantidad</div></div>
-      <div class="card kpi ${n('falta') + n('revisar_unidad') + n('revisar') ? 'alert' : 'ok'}"><div class="label">Para revisar</div><div class="value">${ALERTAS.reduce((s, k) => s + n(k), 0)}</div>
+      <div class="card kpi ${n('falta') + n('revisar_unidad') + n('revisar') ? 'alert' : ALERTAS.some((k) => n(k)) ? 'warn' : 'ok'}"><div class="label">Para revisar</div><div class="value">${ALERTAS.reduce((s, k) => s + n(k), 0)}</div>
         <div class="sub">${ALERTAS.filter((k) => n(k)).map((k) => `<a href="#" data-solo="${k}" style="white-space:nowrap">${esc(EST_CONTEO[k][0])}: ${n(k)}</a>`).join(' · ') || 'todo en orden'}${dr.solo ? ' · <a href="#" data-solo="">ver todo</a>' : ''}</div></div>
     </div>`;
     $$('#c-res [data-solo]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); dr.solo = a.dataset.solo; guardar(); drawTbl(); }));
