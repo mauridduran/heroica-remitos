@@ -1,6 +1,7 @@
 // Compras en MODO DEMO: misma lógica que las RPC de supabase/migracion_2026-12-15_compras.sql,
 // guardada dentro de los datos de demo del navegador.
 import { PROVEEDORES, INSUMOS } from './insumos.js';
+import { PARAMETROS, PARAM_COLS } from './parametros.js';
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -28,6 +29,41 @@ export function seedCompras(data) {
   }
   data.profiles.push({ id: 'u-galpon', nombre: 'Encargado Galpón Rosario', email: 'galpon@demo', rol: 'galpon', location_id: galpon.id });
   data.compras = { razones: rs, proveedores, insumos, pedidos: [], pitems: [], ocs: [], ocitems: [], despachos: [], ditems: [], eventos: [], n: { P: 1, OC: 1, D: 1 } };
+  seedParametros(data);
+  return true;
+}
+
+// Parámetros de pedido por sede (informe de la Guía Compras, 16/12/2026). Se agrega a demos viejos también.
+export function seedParametros(data) {
+  const C = data.compras;
+  if (!C || C.params) return false;
+  const L = data.locations;
+  const galpon = L.find((l) => l.tipo === 'galpon'), palermo = L.find((l) => l.tipo === 'obrador' && /palermo/i.test(l.nombre));
+  const gReg = { rosario: galpon?.id, bsas: palermo?.id };
+  let xavia = C.proveedores.find((p) => p.nombre === 'Xavia');
+  if (!xavia) { xavia = { id: uid(), nombre: 'Xavia', cuit: '', contacto: '', telefono: '', email: '', notas: '', activo: true }; C.proveedores.push(xavia); }
+  for (const [reg, nombres] of Object.entries(PARAMETROS.nuevos)) {
+    for (const n of nombres) if (gReg[reg] && !C.insumos.some((i) => i.galpon_id === gReg[reg] && i.nombre === n))
+      C.insumos.push({ id: uid(), galpon_id: gReg[reg], nombre: n, unidad: /atado/i.test(n) ? 'atado' : /bidon/i.test(n) ? 'bidón' : 'u', rubro: '', proveedor_id: /hidropon/i.test(n) ? xavia.id : null, frecuente: true, precio_ref: 0, notas: /hidropon/i.test(n) ? 'Entra con pedido fijo de Xavia: no se pide' : '', activo: true });
+  }
+  for (const i of C.insumos) {
+    const reg = i.galpon_id === gReg.rosario ? 'rosario' : 'bsas';
+    if (!i.rubro) i.rubro = PARAMETROS.rubros[reg + '|' + i.nombre] || '';
+  }
+  C.params = [];
+  for (const [sede, filas] of Object.entries(PARAMETROS.params)) {
+    const l = L.find((x) => x.nombre === sede) || L.find((x) => x.nombre.toLowerCase() === sede.toLowerCase());
+    if (!l?.galpon_id) continue;
+    for (const f of filas) {
+      const o = Object.fromEntries(PARAM_COLS.map((c, k) => [c, f[k]]));
+      const ins = C.insumos.find((i) => i.galpon_id === l.galpon_id && i.nombre === o.insumo);
+      if (!ins) continue;
+      C.params.push({ id: uid(), location_id: l.id, insumo_id: ins.id, stock_necesario_domingo: o.dom, stock_necesario_miercoles: o.mie, pedido_fijo: o.fijo,
+        consumo_semanal: o.consumo, frecuencia: o.frecuencia, confianza: o.confianza, frecuente: o.frecuente, pedido_fijo_externo: o.externo,
+        insumo_produccion: o.produccion, alerta_falta: o.alerta, ultimo_stock: o.ultimo, fecha_ultimo_stock: o.fecha_ultimo, activo: true, nota: o.nota });
+    }
+  }
+  C.conteos = []; C.citems = []; C.n.C = 1;
   return true;
 }
 
@@ -51,7 +87,7 @@ export function comprasDemoAPI({ getData, getMe, save, fail }) {
   const verPedido = (p) => opera(p.galpon_id) || p.location_id === me().location_id;
   const pedidoDe = (item) => C().pedidos.find((p) => p.id === item.pedido_id);
 
-  return {
+  const api = {
     // ---- maestros
     async listRazones() { return clone(C().razones); },
     async saveRazon(r) { if (me().rol !== 'admin') fail('Solo admin'); if (r.id) Object.assign(C().razones.find((x) => x.id === r.id), r); else C().razones.push({ ...r, id: uid(), activo: true }); save({ tipo: 'maestros' }); },
@@ -257,5 +293,35 @@ export function comprasDemoAPI({ getData, getMe, save, fail }) {
     async listEventosCompras(limit = 30) {
       return clone(C().eventos.filter((e) => opera(e.galpon_id) || (e.location_id && e.location_id === me().location_id)).sort((a, b) => b.id - a.id).slice(0, limit));
     },
+
+    // ---- conteos de stock y parámetros de pedido por sede
+    async listParametros(locId) { return clone((C().params || []).filter((p) => !locId || p.location_id === locId)); },
+    async saveParametro(row) {
+      if (me().rol !== 'admin') fail('Solo admin');
+      const P = (C().params ||= []);
+      let p = row.id ? P.find((x) => x.id === row.id) : P.find((x) => x.location_id === row.location_id && x.insumo_id === row.insumo_id);
+      if (p) Object.assign(p, row, { id: p.id }); else { p = { alerta_falta: 0.6, activo: true, frecuente: false, ...row, id: uid() }; P.push(p); }
+      save({ tipo: 'maestros' }); return p.id;
+    },
+    async registrarConteo({ location_id, tipo, fecha, notas, fecha_necesaria, items, extras }) {
+      if (!(me().rol === 'admin' || (['local', 'obrador', 'galpon'].includes(me().rol) && me().location_id === location_id))) fail('Solo podés cargar el conteo de tu sede');
+      const its = (items || []).filter((x) => x.insumo_id && (x.stock != null || Number(x.pedido) > 0 || x.estado));
+      if (!its.length) fail('El conteo está vacío');
+      C().conteos ||= []; C().citems ||= []; C().n.C ||= 1;
+      const c = { id: uid(), numero: C().n.C++, location_id, tipo: tipo || 'domingo', fecha: fecha || now().slice(0, 10), pedido_id: null, notas: notas || '', creado_por: me().id, creado_at: now() };
+      C().conteos.push(c);
+      its.forEach((x) => C().citems.push({ id: uid(), conteo_id: c.id, insumo_id: x.insumo_id, stock: x.stock ?? null, stock_necesario: x.stock_necesario ?? null, sugerido: x.sugerido ?? null, pedido: x.pedido ?? null, estado: x.estado || null }));
+      its.filter((x) => x.stock != null).forEach((x) => { const p = (C().params || []).find((q) => q.location_id === location_id && q.insumo_id === x.insumo_id); if (p) { p.ultimo_stock = x.stock; p.fecha_ultimo_stock = c.fecha; } });
+      const ped = [...its.filter((x) => Number(x.pedido) > 0).map((x) => ({ insumo_id: x.insumo_id, cantidad: Number(x.pedido) })), ...(extras || [])];
+      if (ped.length) c.pedido_id = await api.crearPedido({ location_id, fecha_necesaria, notas: ['Conteo del ' + ({ domingo: 'domingo', miercoles: 'miércoles (refuerzo)' }[c.tipo] || 'día'), notas].filter(Boolean).join(' · '), items: ped });
+      save({ tipo: 'conteo' });
+      return { conteo_id: c.id, pedido_id: c.pedido_id };
+    },
+    async listConteos(f = {}) {
+      return clone((C().conteos || []).filter((c) => (me().rol === 'admin' || c.location_id === me().location_id || opera(loc(c.location_id)?.galpon_id))
+        && (!f.location_id || c.location_id === f.location_id) && (!f.desde || c.fecha >= f.desde) && (!f.hasta || c.fecha <= f.hasta))
+        .map((c) => ({ ...c, items: C().citems.filter((i) => i.conteo_id === c.id) })).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.numero - a.numero).slice(0, f.limit || 200));
+    },
   };
+  return api;
 }

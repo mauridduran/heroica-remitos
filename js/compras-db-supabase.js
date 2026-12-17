@@ -61,5 +61,21 @@ export function comprasSupabaseAPI(sb, ok, all) {
     },
     async anularDespacho(id, motivo) { ok(await sb.rpc('anular_despacho_compra', { p_id: id, p_motivo: motivo })); },
     async listEventosCompras(limit = 30) { return ok(await sb.from('compra_eventos').select('*').order('id', { ascending: false }).limit(limit)); },
+
+    // ---- conteos de stock y parámetros de pedido por sede
+    async listParametros(locId) { return all(() => { let q = sb.from('insumo_parametros').select('*'); if (locId) q = q.eq('location_id', locId); return q.order('id'); }); },
+    async saveParametro(row) {
+      const { id, ...rest } = row;
+      return ok(id ? await sb.from('insumo_parametros').update({ ...rest, updated_at: new Date().toISOString() }).eq('id', id).select('id').single()
+        : await sb.from('insumo_parametros').upsert(rest, { onConflict: 'location_id,insumo_id' }).select('id').single())?.id;
+    },
+    async registrarConteo(p) { return ok(await sb.rpc('registrar_conteo_compra', { p })); },
+    async listConteos(f = {}) {
+      let q = sb.from('compra_conteos').select('*, items:compra_conteo_items(*)');
+      if (f.location_id) q = q.eq('location_id', f.location_id);
+      if (f.desde) q = q.gte('fecha', f.desde);
+      if (f.hasta) q = q.lte('fecha', f.hasta);
+      return ok(await q.order('fecha', { ascending: false }).order('numero', { ascending: false }).limit(f.limit || 200));
+    },
   };
 }

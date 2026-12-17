@@ -2,7 +2,7 @@
 // tiempo real entre pestañas abiertas. Misma interfaz que db-supabase.js.
 
 import { AREAS, PRODUCTOS } from './catalogo.js';
-import { seedCompras, comprasDemoAPI } from './compras-db-demo.js';
+import { seedCompras, seedParametros, comprasDemoAPI } from './compras-db-demo.js';
 
 const KEY = 'remitos_demo_v9';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
@@ -130,7 +130,7 @@ export function createDemoDB() {
   const load = () => { try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s); } catch {} return null; };
   let data = load();
   if (!data) data = seed();
-  if (seedCompras(data) || !localStorage.getItem(KEY)) { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} }
+  if (seedCompras(data) | seedParametros(data) || !localStorage.getItem(KEY)) { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} }
 
   const subs = new Set();
   const bc = 'BroadcastChannel' in window ? new BroadcastChannel('remitos_demo') : null;

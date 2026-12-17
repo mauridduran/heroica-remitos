@@ -171,7 +171,170 @@ function itemPedido(p, conSede) {
 }
 
 // ---------------------------------------------------------------- pedir insumos
+// ---------------------------------------------------------------- conteo de stock y pedido sugerido
+// Reglas del informe «Sistema de pedidos de Heroica» (Guía Compras, 16/12/2026):
+//  · domingo: se cuenta todo y se pide; miércoles: refuerzo de perecederos (artículos con stock necesario de miércoles)
+//  · pedido sugerido = stock necesario − stock contado (0 si da negativo), redondeado hacia arriba
+//  · artículo frecuente sin contar el domingo: se pide el fijo igual («mejor que sobre y no que falte»)
+const EST_CONTEO = {
+  falta: ['Falta pedir', 'red'], de_mas: ['Pedido de más', 'amber'], sin_contar: ['No se contó', 'amber'], fijo: ['Fijo (no se contó)', 'blue'],
+  pedido_sin_contar: ['Pedido sin contar', 'amber'], revisar_unidad: ['Revisar unidad', 'red'], revisar: ['Revisar carga', 'red'],
+  sin_stock_necesario: ['Sin stock necesario', 'gray'], fijo_externo: ['Pedido fijo externo', 'gray'], ok: ['OK', 'green'],
+};
+const ALERTAS = ['falta', 'revisar_unidad', 'revisar', 'de_mas', 'sin_contar', 'pedido_sin_contar', 'sin_stock_necesario'];
+const CONF = { alta: 'Alta', media: 'Media', baja: 'Baja', sin_datos: 'Sin datos', provisoria: 'Provisoria' };
+const tipoHoy = () => ([3, 4].includes(new Date().getDay()) ? 'miercoles' : 'domingo');
+// Redondeo hacia arriba: de a 0,5 en kg y cajones por debajo de 5; enteros en el resto
+function redondear(x, unidad) {
+  if (!(x > 0)) return 0;
+  if (['kg', 'cajón'].includes(unidad) && x < 5) return Math.ceil(x * 2 - 1e-9) / 2;
+  return Math.ceil(x - 1e-9);
+}
+// Estado de un renglón del conteo (mismas reglas que el control automático de la Guía)
+function evaluar({ par, ins, tipo, stockTxt, pedTxt }) {
+  const nec = par ? Number(tipo === 'miercoles' ? par.stock_necesario_miercoles : par.stock_necesario_domingo) || null : null;
+  if (par?.pedido_fijo_externo) return { nec, sug: 0, ped: 0, stock: null, estado: 'fijo_externo' };
+  const tieneStock = String(stockTxt ?? '').trim() !== '';
+  const stockOk = tieneStock && qtyOk(stockTxt) || String(stockTxt).trim() === '0';
+  const stock = stockOk ? (String(stockTxt).trim() === '0' ? 0 : parseQty(stockTxt)) : null;
+  let sug = 0, auto = '';
+  if (stock != null && nec != null) sug = redondear(nec - stock, ins?.unidad);
+  else if (stock == null && tipo === 'domingo' && par?.frecuente && Number(par.pedido_fijo) > 0) { sug = redondear(Number(par.pedido_fijo), ins?.unidad); auto = 'fijo'; }
+  const pedEscrito = String(pedTxt ?? '').trim() !== '';
+  const pedOk = pedEscrito && (qtyOk(pedTxt) || String(pedTxt).trim() === '0');
+  const ped = pedEscrito ? (pedOk ? (String(pedTxt).trim() === '0' ? 0 : parseQty(pedTxt)) : null) : sug;
+  let estado = '';
+  if ((tieneStock && !stockOk) || (pedEscrito && !pedOk)) estado = 'revisar';
+  else if (stock == null) {
+    if (ped > 0) estado = auto && !pedEscrito ? 'fijo' : 'pedido_sin_contar';
+    else if ((tipo === 'domingo' && par?.frecuente) || (tipo === 'miercoles' && nec != null)) estado = 'sin_contar';
+  } else if (nec == null) estado = ped > 0 ? 'sin_stock_necesario' : 'ok';
+  else if (stock > 100 && stock > 20 * nec) estado = 'revisar_unidad';
+  else if (stock + ped < Number(par?.alerta_falta ?? 0.6) * nec && nec - (stock + ped) >= 0.5) estado = 'falta';
+  else if (ped > 0 && stock + ped > 2 * nec && stock + ped - nec >= 1) estado = 'de_mas';
+  else estado = 'ok';
+  return { nec, sug, ped: ped ?? 0, stock, estado };
+}
+
 async function viewPedir(v) {
+  if (!can.pedir()) { v.innerHTML = '<div class="empty">Tu usuario no pide insumos. Si tendría que hacerlo, pedile a Administración que le asigne la sede.</div>'; return; }
+  const m = await M();
+  const sedes = me.rol === 'admin' ? sedesCompra() : [loc(me.location_id)];
+  const st = S.pedir || (S.pedir = { loc: sedes[0]?.id, q: '', modo: 'frec' });
+  if (!sedes.some((s) => s.id === st.loc)) st.loc = sedes[0]?.id;
+  st.tipo ||= tipoHoy();
+  if (st.tipo === 'libre') return viewPedidoLibre(v);
+  const params = (await db.listParametros(st.loc)).filter((p) => p.activo !== false);
+  if (!params.length) { st.tipo = 'libre'; return viewPedidoLibre(v, true); }
+  const sede = () => loc(st.loc);
+  const par = new Map(params.map((p) => [p.insumo_id, p]));
+  const KEY = () => `compras_conteo_${st.loc}_${st.tipo}`;
+  let dr = (() => { try { return JSON.parse(localStorage.getItem(KEY())) || null; } catch { return null; } })() || { stock: {}, ped: {}, extras: [], todos: false, solo: '' };
+  const guardar = () => { try { localStorage.setItem(KEY(), JSON.stringify(dr)); } catch {} };
+  const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const catalogo = m.insumos.filter((i) => i.galpon_id === sede()?.galpon_id && i.activo !== false);
+  const delDia = (i) => { const p = par.get(i.id); if (!p) return false; return st.tipo === 'miercoles' ? p.stock_necesario_miercoles != null : (p.stock_necesario_domingo != null || p.frecuente || p.pedido_fijo_externo); };
+  const filas = () => catalogo.filter((i) => dr.todos || delDia(i) || dr.stock[i.id] || dr.ped[i.id]);
+  const ev = (i) => evaluar({ par: par.get(i.id), ins: i, tipo: st.tipo, stockTxt: dr.stock[i.id], pedTxt: dr.ped[i.id] });
+
+  v.innerHTML = `
+    <div class="page-head"><div><h1>Conteo y pedido de insumos</h1><p>Contá el stock y la app calcula cuánto pedir para llegar al stock necesario. Administración lo compra con la razón social de ${esc(sede()?.nombre || 'tu sede')} y llega desde ${esc(locName(sede()?.galpon_id))}.</p></div></div>
+    ${subnav('')}
+    <div class="filters card card-pad">
+      ${me.rol === 'admin' ? `<label class="field"><span>Sede</span><select id="c-loc">${sedes.map((s) => `<option value="${s.id}" ${s.id === st.loc ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('')}</select></label>` : ''}
+      <div class="seg" id="c-tipo"><button data-t="domingo" class="${st.tipo === 'domingo' ? 'on' : ''}">Domingo · todo</button><button data-t="miercoles" class="${st.tipo === 'miercoles' ? 'on' : ''}">Miércoles · refuerzo</button><button data-t="libre">Pedido suelto</button></div>
+      <label class="field" style="flex:1;min-width:180px"><span>Buscar</span><input id="c-q" value="${esc(st.q)}" placeholder="Ej: harina, palta, guantes…"></label>
+      <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="c-todos" ${dr.todos ? 'checked' : ''}> Ver todo el catálogo</label>
+    </div>
+    <div id="c-res"></div>
+    <div class="card"><div class="table-wrap" id="c-tbl"></div></div>
+    <section class="card" style="margin-top:16px"><div class="card-head"><h2>Algo que no está en la lista</h2><button class="btn sm" id="c-add">+ Agregar renglón</button></div><div id="c-extras"></div></section>
+    <div class="card card-pad sticky-foot" style="margin-top:16px"><span id="c-count" class="muted"></span><div class="btn-row"><button class="btn" id="c-clear">Vaciar</button><button class="btn primary big" id="c-send">Revisar y enviar</button></div></div>`;
+
+  const resumen = () => {
+    const rs = filas().map((i) => ({ i, e: ev(i) }));
+    const cont = rs.filter((x) => x.e.stock != null).length, total = rs.filter((x) => delDia(x.i)).length;
+    const aPedir = rs.filter((x) => x.e.ped > 0).length + dr.extras.filter((x) => x.descripcion.trim() && qtyOk(x.cantidad)).length;
+    const n = (k) => rs.filter((x) => x.e.estado === k).length;
+    $('#c-res').innerHTML = `<div class="kpis">
+      <div class="card kpi"><div class="label">Contados</div><div class="value">${cont}<span class="small muted"> / ${total}</span></div><div class="sub">artículos del ${st.tipo === 'miercoles' ? 'refuerzo del miércoles' : 'conteo del domingo'}</div></div>
+      <div class="card kpi"><div class="label">A pedir</div><div class="value">${aPedir}</div><div class="sub">renglones con cantidad</div></div>
+      <div class="card kpi ${n('falta') + n('revisar_unidad') + n('revisar') ? 'alert' : 'ok'}"><div class="label">Para revisar</div><div class="value">${ALERTAS.reduce((s, k) => s + n(k), 0)}</div>
+        <div class="sub">${ALERTAS.filter((k) => n(k)).map((k) => `<a href="#" data-solo="${k}" style="white-space:nowrap">${esc(EST_CONTEO[k][0])}: ${n(k)}</a>`).join(' · ') || 'todo en orden'}${dr.solo ? ' · <a href="#" data-solo="">ver todo</a>' : ''}</div></div>
+    </div>`;
+    $$('#c-res [data-solo]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); dr.solo = a.dataset.solo; guardar(); drawTbl(); }));
+    $('#c-count').innerHTML = `<b>${cont}</b> contados · <b>${aPedir}</b> a pedir`;
+  };
+  const celdaEstado = (e) => (e.estado ? bdg(EST_CONTEO, e.estado) : '');
+  const drawTbl = () => {
+    const q = norm(st.q.trim());
+    let rows = filas();
+    if (q) rows = catalogo.filter((i) => norm(i.nombre).includes(q) || norm(provName(i.proveedor_id, m)).includes(q));
+    if (dr.solo) rows = rows.filter((i) => ev(i).estado === dr.solo);
+    const grupos = Object.entries(rows.reduce((acc, i) => { (acc[i.rubro || 'Otros'] ||= []).push(i); return acc; }, {})).sort(([a], [b]) => (a === 'Otros') - (b === 'Otros') || a.localeCompare(b));
+    $('#c-tbl').innerHTML = rows.length ? `<table><thead><tr><th>Artículo</th><th class="num">Stock necesario</th><th class="num" style="width:110px">Stock contado</th><th class="num">Sugerido</th><th class="num" style="width:110px">Pedido</th><th>Control</th></tr></thead><tbody>
+      ${grupos.map(([g, its]) => `<tr class="sec"><td colspan="6">${esc(g)}</td></tr>${its.sort((a, b) => a.nombre.localeCompare(b.nombre)).map((i) => {
+        const p = par.get(i.id), e = ev(i);
+        const ext = !!p?.pedido_fijo_externo;
+        return `<tr data-row="${i.id}"><td><b>${esc(i.nombre)}</b><div class="small muted">${esc(i.unidad)} · ${esc(provName(i.proveedor_id, m))}${p?.consumo_semanal ? ` · consume ${fmtQ(p.consumo_semanal)}/sem` : ''}${p?.confianza ? ` · confianza ${esc(CONF[p.confianza] || p.confianza)}` : ''}${ext ? ` · entra con pedido fijo de ${esc(p.pedido_fijo_externo)}` : ''}</div></td>
+          <td class="num">${e.nec != null ? fmtQ(e.nec) : '<span class="muted">—</span>'}</td>
+          <td class="num">${ext ? '' : `<input class="qty" inputmode="decimal" data-s="${i.id}" value="${esc(dr.stock[i.id] || '')}" placeholder="—">`}</td>
+          <td class="num" data-sug="${i.id}">${e.sug ? fmtQ(e.sug) : '<span class="muted">0</span>'}</td>
+          <td class="num">${ext ? '' : `<input class="qty" inputmode="decimal" data-p="${i.id}" value="${esc(dr.ped[i.id] || '')}" placeholder="${e.sug ? fmtQ(e.sug) : '0'}">`}</td>
+          <td data-est="${i.id}">${celdaEstado(e)}</td></tr>`;
+      }).join('')}`).join('')}</tbody></table>`
+      : `<div class="empty">${q ? 'No hay insumos con ese nombre. Agregalo abajo en "Algo que no está en la lista".' : dr.solo ? 'No quedan renglones con ese aviso. <a href="#" id="c-vertodo">Ver todo</a>' : 'No hay artículos para este conteo'}</div>`;
+    $('#c-vertodo')?.addEventListener('click', (e) => { e.preventDefault(); dr.solo = ''; guardar(); drawTbl(); });
+    const refila = (id) => {
+      const i = m.ins.get(id), e = ev(i);
+      $(`[data-sug="${id}"]`).innerHTML = e.sug ? fmtQ(e.sug) : '<span class="muted">0</span>';
+      const pi = $(`[data-p="${id}"]`); if (pi) pi.placeholder = e.sug ? fmtQ(e.sug) : '0';
+      $(`[data-est="${id}"]`).innerHTML = celdaEstado(e);
+      resumen();
+    };
+    $$('#c-tbl [data-s]').forEach((inp) => (inp.oninput = () => { const val = inp.value.trim(); if (val) dr.stock[inp.dataset.s] = val; else delete dr.stock[inp.dataset.s]; inp.classList.toggle('dif', !!val && !(qtyOk(val) || val === '0')); guardar(); refila(inp.dataset.s); }));
+    $$('#c-tbl [data-p]').forEach((inp) => (inp.oninput = () => { const val = inp.value.trim(); if (val) dr.ped[inp.dataset.p] = val; else delete dr.ped[inp.dataset.p]; inp.classList.toggle('dif', !!val && !(qtyOk(val) || val === '0')); guardar(); refila(inp.dataset.p); }));
+    resumen();
+  };
+  const drawExtras = () => {
+    $('#c-extras').innerHTML = dr.extras.length ? `<table><thead><tr><th>Descripción</th><th>Unidad</th><th class="num">Cantidad</th><th></th></tr></thead><tbody>${dr.extras.map((x, k) => `<tr><td><input data-x="${k}" data-f="descripcion" value="${esc(x.descripcion)}" placeholder="Qué necesitás"></td><td><input data-x="${k}" data-f="unidad" value="${esc(x.unidad)}" placeholder="u, kg…" style="width:90px"></td><td class="num"><input class="qty" data-x="${k}" data-f="cantidad" value="${esc(x.cantidad)}"></td><td class="num"><button class="btn sm" data-del="${k}">✕</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty small">Si necesitás algo que no figura en el catálogo, agregalo acá y Administración lo suma.</div>';
+    $$('#c-extras [data-x]').forEach((inp) => (inp.oninput = () => { dr.extras[inp.dataset.x][inp.dataset.f] = inp.value; guardar(); resumen(); }));
+    $$('#c-extras [data-del]').forEach((b) => (b.onclick = () => { dr.extras.splice(Number(b.dataset.del), 1); guardar(); drawExtras(); resumen(); }));
+  };
+  drawTbl(); drawExtras();
+  $('#c-q').oninput = (e) => { st.q = e.target.value; drawTbl(); };
+  $('#c-todos').onchange = (e) => { dr.todos = e.target.checked; guardar(); drawTbl(); };
+  $$('#c-tipo [data-t]').forEach((b) => (b.onclick = () => { st.tipo = b.dataset.t; viewPedir(v); }));
+  if ($('#c-loc')) $('#c-loc').onchange = (e) => { st.loc = e.target.value; viewPedir(v); };
+  $('#c-add').onclick = () => { dr.extras.push({ descripcion: '', unidad: '', cantidad: '' }); guardar(); drawExtras(); $(`#c-extras [data-x="${dr.extras.length - 1}"]`)?.focus(); };
+  $('#c-clear').onclick = () => { if (!confirm('¿Borrar todo lo que cargaste en este conteo?')) return; dr = { stock: {}, ped: {}, extras: [], todos: dr.todos, solo: '' }; guardar(); drawTbl(); drawExtras(); };
+  $('#c-send').onclick = async () => {
+    const rs = catalogo.filter((i) => par.has(i.id) || dr.stock[i.id] || dr.ped[i.id]).map((i) => ({ i, e: ev(i) })).filter((x) => delDia(x.i) || x.e.stock != null || x.e.ped > 0);
+    if (rs.some((x) => x.e.estado === 'revisar')) { dr.solo = 'revisar'; guardar(); drawTbl(); return toast('Hay valores que no se entienden (en rojo). Usá números como 2, 1,5 o 1/2.', { err: true }); }
+    const extras = dr.extras.filter((x) => x.descripcion.trim() && qtyOk(x.cantidad)).map((x) => ({ descripcion: x.descripcion.trim(), unidad: x.unidad.trim() || 'u', cantidad: parseQty(x.cantidad) }));
+    const pedir = rs.filter((x) => x.e.ped > 0);
+    if (!rs.some((x) => x.e.stock != null) && !pedir.length && !extras.length) return toast('Todavía no contaste ni pediste nada', { err: true });
+    const n = (k) => rs.filter((x) => x.e.estado === k).length;
+    const avisos = ['falta', 'revisar_unidad', 'de_mas', 'sin_contar', 'pedido_sin_contar'].filter((k) => n(k)).map((k) => `<li><b>${esc(EST_CONTEO[k][0])}:</b> ${rs.filter((x) => x.e.estado === k).slice(0, 8).map((x) => esc(x.i.nombre)).join(', ')}${n(k) > 8 ? ` y ${n(k) - 8} más` : ''}</li>`).join('');
+    const lista = [...pedir.map((x) => `<tr><td>${esc(x.i.nombre)}</td><td class="num">${qtxt(x.e.ped)} ${esc(x.i.unidad)}</td></tr>`), ...extras.map((x) => `<tr><td>${esc(x.descripcion)}</td><td class="num">${qtxt(x.cantidad)} ${esc(x.unidad)}</td></tr>`)].join('');
+    const r = await modalForm({ title: `${st.tipo === 'miercoles' ? 'Refuerzo del miércoles' : 'Conteo del domingo'} · ${sede().nombre}`, submit: pedir.length + extras.length ? 'Guardar conteo y enviar pedido' : 'Guardar conteo',
+      html: `<p class="muted" style="margin:0 0 8px">${rs.filter((x) => x.e.stock != null).length} artículos contados · ${pedir.length + extras.length} a pedir</p>
+        ${avisos ? `<div class="callout" style="display:block"><ul style="margin:0;padding-left:18px">${avisos}</ul></div>` : ''}
+        ${lista ? `<div class="table-wrap" style="max-height:34vh;overflow:auto"><table><tbody>${lista}</tbody></table></div>` : ''}`,
+      fields: [{ name: 'fecha', label: 'Para cuándo lo necesitás (opcional)', type: 'date' }, { name: 'notas', label: 'Comentarios para Compras (opcional)', type: 'textarea' }] });
+    if (!r) return;
+    try {
+      const res = await db.registrarConteo({ location_id: st.loc, tipo: st.tipo, fecha: hoy(), notas: r.notas || '', fecha_necesaria: r.fecha || null, extras,
+        items: rs.map((x) => ({ insumo_id: x.i.id, stock: x.e.stock, stock_necesario: x.e.nec, sugerido: x.e.sug || null, pedido: x.e.ped || null, estado: x.e.estado || null })) });
+      localStorage.removeItem(KEY());
+      toast(res?.pedido_id ? 'Conteo guardado y pedido enviado a Compras' : 'Conteo guardado');
+      location.hash = res?.pedido_id ? '#/compras/pedidos/' + res.pedido_id : '#/compras';
+    } catch (e) { err(e); }
+  };
+}
+
+async function viewPedidoLibre(v, sinParams) {
   if (!can.pedir()) { v.innerHTML = '<div class="empty">Tu usuario no pide insumos. Si tendría que hacerlo, pedile a Administración que le asigne la sede.</div>'; return; }
   const m = await M();
   const sedes = me.rol === 'admin' ? sedesCompra() : [loc(me.location_id)];
@@ -188,6 +351,7 @@ async function viewPedir(v) {
   v.innerHTML = `
     <div class="page-head"><div><h1>Pedir insumos</h1><p>Cargá lo que necesitás. Administración lo compra con la razón social de tu sede y te llega desde ${esc(locName(sede()?.galpon_id))}.</p></div></div>
     ${subnav('')}
+    ${sinParams ? '' : `<div class="seg" id="p-tipo" style="margin-bottom:12px"><button data-t="domingo">Domingo · todo</button><button data-t="miercoles">Miércoles · refuerzo</button><button data-t="libre" class="on">Pedido suelto</button></div>`}
     ${me.rol === 'admin' ? `<div class="filters card card-pad"><label class="field"><span>Sede que pide</span><select id="p-loc">${sedes.map((s) => `<option value="${s.id}" ${s.id === st.loc ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('')}</select></label></div>` : ''}
     <div class="filters card card-pad">
       <label class="field" style="flex:1;min-width:200px"><span>Buscar insumo</span><input id="p-q" value="${esc(st.q)}" placeholder="Ej: harina, guantes, palta…"></label>
@@ -224,7 +388,8 @@ async function viewPedir(v) {
   drawTbl(); drawExtras(); count();
   $('#p-q').oninput = (e) => { st.q = e.target.value; drawTbl(); };
   $$('#p-modo [data-m]').forEach((b) => (b.onclick = () => { st.modo = b.dataset.m; $$('#p-modo button').forEach((x) => x.classList.toggle('on', x === b)); drawTbl(); }));
-  if ($('#p-loc')) $('#p-loc').onchange = (e) => { st.loc = e.target.value; viewPedir(v); };
+  if ($('#p-loc')) $('#p-loc').onchange = (e) => { st.loc = e.target.value; st.tipo = tipoHoy(); viewPedir(v); };
+  $$('#p-tipo [data-t]').forEach((b) => (b.onclick = () => { st.tipo = b.dataset.t; viewPedir(v); }));
   $('#p-add').onclick = () => { dr.extras.push({ descripcion: '', unidad: '', cantidad: '' }); guardar(); drawExtras(); $(`#p-extras [data-x="${dr.extras.length - 1}"]`)?.focus(); };
   $('#p-clear').onclick = () => { if (!confirm('¿Vaciar el pedido que estabas cargando?')) return; dr = { cant: {}, extras: [], fecha: '', notas: '' }; guardar(); drawTbl(); drawExtras(); count(); };
   $('#p-send').onclick = async () => {
@@ -627,7 +792,7 @@ async function viewCatalogo(v) {
   const tab = S.catTab || 'insumos';
   const m = await M();
   v.innerHTML = `<div class="page-head"><div><h1>Catálogo de compras</h1><p>Insumos de cada galpón, proveedores, razones sociales y qué galpón abastece a cada sede</p></div></div>
-    <div class="tabs">${[['insumos', 'Insumos'], ['prov', 'Proveedores'], ['rs', 'Razones sociales'], ['sedes', 'Sedes y galpones']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'active' : ''}">${l}</button>`).join('')}</div><div id="cat"></div>`;
+    <div class="tabs">${[['insumos', 'Insumos'], ['stock', 'Stock necesario por sede'], ['conteos', 'Conteos'], ['prov', 'Proveedores'], ['rs', 'Razones sociales'], ['sedes', 'Sedes y galpones']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'active' : ''}">${l}</button>`).join('')}</div><div id="cat"></div>`;
   $$('[data-t]').forEach((b) => (b.onclick = () => { S.catTab = b.dataset.t; viewCatalogo(v); }));
   const out = $('#cat');
   const recargar = async (msg) => { invalidarCompras(); await h.loadMaestros(); toast(msg || 'Guardado'); viewCatalogo(v); };
@@ -671,6 +836,85 @@ async function viewCatalogo(v) {
     $('#add').onclick = () => edit();
     $('#xls').onclick = () => downloadXLSX('insumos-' + corto(S.catG).toLowerCase().replace(/\s+/g, '-') + '.xlsx', { Insumos: [['Insumo', 'Unidad', 'Proveedor', 'Frecuente', 'Último precio', 'Activo', 'Notas'], ...m.insumos.filter((i) => i.galpon_id === S.catG).map((i) => [i.nombre, i.unidad, provName(i.proveedor_id, m), i.frecuente ? 'Sí' : 'No', i.precio_ref || '', i.activo !== false ? 'Sí' : 'No', i.notas || ''])] });
     draw();
+  }
+
+  if (tab === 'stock') {
+    const sedes = sedesCompra();
+    if (!sedes.some((x) => x.id === S.stkLoc)) S.stkLoc = sedes[0]?.id;
+    const f = S.stkF || (S.stkF = { q: '', solo: '1' });
+    const sede = loc(S.stkLoc);
+    let pars = await db.listParametros(S.stkLoc);
+    const FREC = { domingo: 'Domingo', dom_mie: 'Domingo y miércoles', solo_domingo: 'Solo domingo', quincenal: 'Cada 15 días', fijo_externo: 'Pedido fijo externo' };
+    out.innerHTML = `<div class="filters card card-pad"><label class="field"><span>Sede</span><select id="s-loc">${sedes.map((x) => `<option value="${x.id}" ${x.id === S.stkLoc ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+        <label class="field" style="flex:1;min-width:200px"><span>Buscar</span><input id="s-q" value="${esc(f.q)}"></label>
+        <label class="field"><span>Mostrar</span><select id="s-solo"><option value="1" ${f.solo === '1' ? 'selected' : ''}>Artículos de esta sede</option><option value="" ${f.solo === '' ? 'selected' : ''}>Todo el catálogo del galpón</option></select></label>
+        <button class="btn" id="s-xls">Exportar Excel</button></div>
+      <p class="small muted">Stock necesario = lo que tiene que haber en la sede después de recibir el pedido. Al contar, la app sugiere pedir la diferencia. «Pedido fijo» se pide el domingo aunque no se cuente. Los cambios se guardan solos.</p>
+      <div class="card"><div class="table-wrap" id="s-tbl"></div></div>`;
+    const ins = m.insumos.filter((i) => i.galpon_id === sede?.galpon_id && i.activo !== false);
+    const pmap = () => new Map(pars.map((x) => [x.insumo_id, x]));
+    const draw = () => {
+      const pm = pmap();
+      const q = f.q.toLowerCase();
+      const rows = ins.filter((i) => (!f.solo || pm.has(i.id)) && (!q || i.nombre.toLowerCase().includes(q) || (i.rubro || '').toLowerCase().includes(q)))
+        .sort((a, b) => (a.rubro || 'zz').localeCompare(b.rubro || 'zz') || a.nombre.localeCompare(b.nombre));
+      const inp = (i, campo, x) => `<input class="qty" inputmode="decimal" data-i="${i.id}" data-c="${campo}" value="${x?.[campo] != null ? esc(String(x[campo]).replace('.', ',')) : ''}" placeholder="—">`;
+      $('#s-tbl').innerHTML = `<table><thead><tr><th>Insumo</th><th>Conteo</th><th class="num">Stock nec. domingo</th><th class="num">Stock nec. miércoles</th><th class="num">Pedido fijo</th><th class="num">Consumo / semana</th><th>Confianza</th><th class="num">Último stock</th><th>Frecuente</th></tr></thead><tbody>
+        ${rows.slice(0, 500).map((i) => { const x = pm.get(i.id); return `<tr><td><b>${esc(i.nombre)}</b><div class="small muted">${esc(i.rubro || 'Sin rubro')} · ${esc(i.unidad)} · ${esc(provName(i.proveedor_id, m))}${x?.nota ? ' · ' + esc(x.nota) : ''}</div></td>
+          <td class="small">${esc(FREC[x?.frecuencia] || '—')}</td><td class="num">${inp(i, 'stock_necesario_domingo', x)}</td><td class="num">${inp(i, 'stock_necesario_miercoles', x)}</td><td class="num">${inp(i, 'pedido_fijo', x)}</td>
+          <td class="num">${x?.consumo_semanal != null ? fmtQ(x.consumo_semanal) : '—'}</td><td class="small">${esc(CONF[x?.confianza] || '—')}</td>
+          <td class="num small">${x?.ultimo_stock != null ? fmtQ(x.ultimo_stock) + (x.fecha_ultimo_stock ? `<div class="muted">${fmtD(x.fecha_ultimo_stock)}</div>` : '') : '—'}</td>
+          <td><input type="checkbox" data-fr="${i.id}" ${x?.frecuente ? 'checked' : ''}></td></tr>`; }).join('')}</tbody></table>
+        <div class="card-pad small muted">${rows.length} artículos${rows.length > 500 ? ' (se muestran los primeros 500: usá el buscador)' : ''}</div>`;
+      const guardarPar = async (insumoId, cambio) => {
+        const x = pmap().get(insumoId);
+        try {
+          const id = await db.saveParametro(x ? { id: x.id, ...cambio } : { location_id: S.stkLoc, insumo_id: insumoId, ...cambio });
+          if (x) Object.assign(x, cambio); else pars.push({ id, location_id: S.stkLoc, insumo_id: insumoId, alerta_falta: 0.6, activo: true, ...cambio });
+          toast('Guardado');
+        } catch (e) { err(e); }
+      };
+      $$('#s-tbl [data-c]').forEach((el) => (el.onchange = () => {
+        const t = el.value.trim();
+        if (t && !(qtyOk(t) || t === '0')) { el.classList.add('dif'); return toast('Usá números como 2, 1,5 o 1/2', { err: true }); }
+        el.classList.remove('dif');
+        guardarPar(el.dataset.i, { [el.dataset.c]: t === '' ? null : t === '0' ? 0 : parseQty(t) });
+      }));
+      $$('#s-tbl [data-fr]').forEach((el) => (el.onchange = () => guardarPar(el.dataset.fr, { frecuente: el.checked })));
+    };
+    $('#s-loc').onchange = (e) => { S.stkLoc = e.target.value; viewCatalogo(v); };
+    $('#s-q').oninput = (e) => { f.q = e.target.value; draw(); };
+    $('#s-solo').onchange = (e) => { f.solo = e.target.value; draw(); };
+    $('#s-xls').onclick = () => { const pm = pmap(); downloadXLSX('stock-necesario-' + corto(S.stkLoc).toLowerCase().replace(/\s+/g, '-') + '.xlsx', { 'Stock necesario': [['Rubro', 'Insumo', 'Unidad', 'Proveedor', 'Conteo', 'Stock nec. domingo', 'Stock nec. miércoles', 'Pedido fijo', 'Consumo semanal', 'Confianza', 'Frecuente', 'Último stock', 'Fecha', 'Nota'],
+      ...ins.filter((i) => pm.has(i.id)).map((i) => { const x = pm.get(i.id); return [i.rubro || '', i.nombre, i.unidad, provName(i.proveedor_id, m), FREC[x.frecuencia] || '', x.stock_necesario_domingo, x.stock_necesario_miercoles, x.pedido_fijo, x.consumo_semanal, CONF[x.confianza] || '', x.frecuente ? 'Sí' : 'No', x.ultimo_stock, x.fecha_ultimo_stock || '', x.nota || '']; })] }); };
+    draw();
+  }
+
+  if (tab === 'conteos') {
+    const f = S.cntF || (S.cntF = { loc: '', desde: haceDias(30), hasta: hoy() });
+    out.innerHTML = `<div class="filters card card-pad"><label class="field"><span>Sede</span><select id="k-loc"><option value="">Todas</option>${sedesCompra().map((x) => `<option value="${x.id}" ${x.id === f.loc ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+      <label class="field"><span>Desde</span><input type="date" id="k-d" value="${f.desde}"></label><label class="field"><span>Hasta</span><input type="date" id="k-h" value="${f.hasta}"></label></div>
+      <div class="card"><div id="k-list"><div class="empty">Cargando…</div></div></div><div id="k-det"></div>`;
+    const cs = await db.listConteos({ location_id: f.loc || null, desde: okFecha(f.desde) ? f.desde : '', hasta: okFecha(f.hasta) ? f.hasta : '' });
+    const cuenta = (c, k) => c.items.filter((i) => i.estado === k).length;
+    const TIPO = { domingo: 'Domingo', miercoles: 'Miércoles (refuerzo)', otro: 'Otro' };
+    $('#k-list').innerHTML = cs.length ? `<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Sede</th><th>Conteo</th><th class="num">Contados</th><th class="num">Pedidos</th><th>Avisos</th><th>Pedido</th></tr></thead><tbody>
+      ${cs.map((c) => `<tr data-k="${c.id}" style="cursor:pointer"><td>${fmtD(c.fecha)}</td><td>${esc(locName(c.location_id))}</td><td>${TIPO[c.tipo] || c.tipo}</td><td class="num">${c.items.filter((i) => i.stock != null).length}</td><td class="num">${c.items.filter((i) => Number(i.pedido) > 0).length}</td>
+        <td>${['falta', 'revisar_unidad', 'de_mas', 'sin_contar', 'pedido_sin_contar'].filter((k) => cuenta(c, k)).map((k) => `${bdg(EST_CONTEO, k)} ${cuenta(c, k)}`).join(' ') || '<span class="muted small">sin avisos</span>'}</td>
+        <td>${c.pedido_id ? `<a href="#/compras/pedidos/${c.pedido_id}" onclick="event.stopPropagation()">Ver pedido</a>` : '<span class="muted small">sin pedido</span>'}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">No hay conteos en esas fechas. Los cargan las sedes desde «Pedir insumos».</div>';
+    $$('#k-list [data-k]').forEach((tr) => (tr.onclick = () => {
+      const c = cs.find((x) => x.id === tr.dataset.k);
+      const its = [...c.items].sort((a, b) => (ALERTAS.indexOf(a.estado) + 1 || 99) - (ALERTAS.indexOf(b.estado) + 1 || 99) || itemNombre(a, m).localeCompare(itemNombre(b, m)));
+      $('#k-det').innerHTML = `<section class="card" style="margin-top:16px"><div class="card-head"><h2>${esc(locName(c.location_id))} · ${TIPO[c.tipo] || c.tipo} ${fmtD(c.fecha)}</h2><button class="btn sm" id="k-xls">Excel</button></div>
+        ${c.notas ? `<div class="card-pad small">${esc(c.notas)}</div>` : ''}<div class="table-wrap"><table><thead><tr><th>Artículo</th><th class="num">Stock necesario</th><th class="num">Stock contado</th><th class="num">Sugerido</th><th class="num">Pedido</th><th>Control</th></tr></thead><tbody>
+        ${its.map((i) => `<tr><td>${esc(itemNombre(i, m))} <span class="small muted">${esc(itemUnidad(i, m))}</span></td><td class="num">${i.stock_necesario != null ? fmtQ(i.stock_necesario) : '—'}</td><td class="num">${i.stock != null ? fmtQ(i.stock) : '—'}</td><td class="num">${i.sugerido ? fmtQ(i.sugerido) : '—'}</td><td class="num">${i.pedido ? fmtQ(i.pedido) : '—'}</td><td>${i.estado ? bdg(EST_CONTEO, i.estado) : ''}</td></tr>`).join('')}</tbody></table></div></section>`;
+      $('#k-xls').onclick = () => downloadXLSX(`conteo-${corto(c.location_id).toLowerCase().replace(/\s+/g, '-')}-${c.fecha}.xlsx`, { Conteo: [['Artículo', 'Unidad', 'Stock necesario', 'Stock contado', 'Sugerido', 'Pedido', 'Control'], ...its.map((i) => [itemNombre(i, m), itemUnidad(i, m), i.stock_necesario, i.stock, i.sugerido, i.pedido, EST_CONTEO[i.estado]?.[0] || ''])] });
+      $('#k-det').scrollIntoView({ behavior: 'smooth' });
+    }));
+    $('#k-loc').onchange = (e) => { f.loc = e.target.value; viewCatalogo(v); };
+    $('#k-d').onchange = (e) => { f.desde = e.target.value; viewCatalogo(v); };
+    $('#k-h').onchange = (e) => { f.hasta = e.target.value; viewCatalogo(v); };
   }
 
   if (tab === 'prov') {
